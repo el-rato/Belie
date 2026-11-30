@@ -1,5 +1,19 @@
 # Belie patch notes
 
+## [5.0.0] - 2026-11-30 - Belie 5
+
+Belie 5 brings together the new look and the new transitions from the 4.3 updates. If you already have 4.3.2, nothing else changes.
+
+### Changed
+
+- **A new look.** A glass main window, one bar along the top instead of the sidebar, a calmer overview and Discover in its own tab (4.3.0).
+- **A clearer module editor** for the top bar, with grey examples in empty boxes and the everyday choices first (4.3.1).
+- **The bar changes color with the transition.** When the bar takes its colors from the wallpaper, it keeps its old colors until the transition reaches it, then changes along the bar the way the new picture sweeps across the screen (4.3.2).
+
+### Updating
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [4.3.2] - 2026-11-30 - The bar changes color with the transition
 
 ### Changed
