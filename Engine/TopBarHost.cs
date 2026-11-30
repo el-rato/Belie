@@ -48,6 +48,9 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
     private NowPlayingState? _playing;
     private WallpaperColors? _colors;
     private string _colorsKey = "", _read = "";
+    private readonly EventWaitHandle _handoff;
+    private readonly RegisteredWaitHandle _handoffWait;
+    private long _handoffStamp;
     private bool _readingMedia;
     private int _ticks;
     private bool _disposed;
@@ -78,6 +81,8 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         _stopWait = Watch(_stop, _exit);
         _changeWait = Watch(_changed, Reload);
         _commandWait = Watch(_command, RunCommand);
+        _handoff = LocalIpc.Event(EventResetMode.AutoReset, BarColorHandoff.EventName);
+        _handoffWait = Watch(_handoff, TakeHandoff);
         _titleDelay.Tick += (_, _) => { _titleDelay.Stop(); UpdateTitles(); };
         NativeMethods.KeepThreadFast();
         _syncDelay.Tick += (_, _) => { _syncDelay.Stop(); Sync(); };
@@ -270,6 +275,7 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         if (!_settings.Enabled) { _scripts.Tick(Array.Empty<BarModule>()); return; }
         foreach (var window in _windows.Values) window.UpdateClock(DateTime.Now);
         _scripts.Tick(_settings.Modules);
+        TakeHandoff();
         RefreshColors();
         // An island shows changes as they happen, so it is told about them sooner.
         if (_ticks++ % 2 == 0 || _settings.Shows(BarModuleKind.Island)) { UpdateReadings(); RefreshMedia(); }
@@ -303,6 +309,35 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { }
         catch (Exception ex) { Logger.Error("Reading playback for the top bar failed.", ex); }
         finally { _readingMedia = false; }
+    }
+
+    /// <summary>
+    /// Picks up a wallpaper transition on its way, so each bar's colors change as the new picture reaches it
+    /// rather than as soon as the wallpaper is set underneath.
+    /// </summary>
+    private async void TakeHandoff()
+    {
+        if (_disposed || _settings.Colors != TopBarColors.Wallpaper) return;
+        var stamp = File.Exists(BarColorHandoff.FilePath) ? File.GetLastWriteTimeUtc(BarColorHandoff.FilePath).Ticks : 0;
+        if (stamp == 0 || stamp == _handoffStamp) return;
+        _handoffStamp = stamp;
+        try
+        {
+            var handoff = await Task.Run(BarColorHandoff.Read);
+            // One that is already over is left to the wallpaper itself.
+            if (handoff == null || handoff.Displays.Length == 0 || !File.Exists(handoff.Wallpaper)
+                || DateTime.UtcNow > handoff.StartUtc.AddMilliseconds(handoff.Displays.Max(display => display.End))) return;
+            var colors = await Task.Run(() => WallpaperColors.Read(handoff.Wallpaper));
+            if (_disposed || colors == null || stamp != _handoffStamp || _colors == colors) return;
+            _colors = colors;
+            foreach (var window in _windows.Values)
+            {
+                var bounds = window.ScreenBounds;
+                var display = handoff.Displays.MaxBy(display => { var both = System.Drawing.Rectangle.Intersect(display.Bounds, bounds); return both.Width * (long)both.Height; })!;
+                window.Sweep(_settings, colors, handoff.StartUtc, _settings.Edge == TopBarEdge.Bottom ? display.Bottom : display.Top, display.Soft);
+            }
+        }
+        catch (Exception ex) { Logger.Warn("The wallpaper's colors could not be read: " + ex.Message); }
     }
 
     /// <summary>Follows the wallpaper's colors when the settings ask for it.</summary>
@@ -538,12 +573,12 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         _events.Dispose();
         _keys.Dispose();
         _scripts.Dispose(); _files?.Dispose(); _reload.Stop();
-        _stopWait.Unregister(null); _changeWait.Unregister(null); _commandWait.Unregister(null);
+        _stopWait.Unregister(null); _changeWait.Unregister(null); _commandWait.Unregister(null); _handoffWait.Unregister(null);
         foreach (var window in _windows.Values.ToArray()) window.Close();
         _windows.Clear();
         _cancel.Cancel();
         _media.Dispose(); _readings.Dispose();
-        _stop.Dispose(); _changed.Dispose(); _command.Dispose();
+        _stop.Dispose(); _changed.Dispose(); _command.Dispose(); _handoff.Dispose();
         _mutex.ReleaseMutex(); _mutex.Dispose();
         _closed.Set(); _closed.Dispose();
     }

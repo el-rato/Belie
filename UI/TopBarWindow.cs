@@ -243,7 +243,7 @@ internal sealed class TopBarWindow : Window
             Place(_screen);
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(() => Place(_screen));
-        Closed += (_, _) => { _autoHide.Stop(); ClosePopup(); CompositionTarget.Rendering -= DrawPill; _dock?.Dispose(); };
+        Closed += (_, _) => { _autoHide.Stop(); ClosePopup(); EndSweep(); CompositionTarget.Rendering -= DrawPill; _dock?.Dispose(); };
     }
 
     private bool _shellFullscreen, _covered;
@@ -369,6 +369,122 @@ internal sealed class TopBarWindow : Window
         if (_dock == null || screen.IsEmpty) return;
         var scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
         _dock.Dock(screen, (int)Math.Round(FullHeight * scale), _settings.Edge == TopBarEdge.Bottom, (int)Math.Ceiling(Overhang * scale), !_settings.AutoHide);
+    }
+
+    internal System.Drawing.Rectangle ScreenBounds => _screen;
+
+    private DispatcherTimer? _sweepWait;
+    private SweepAdorner? _sweep;
+
+    /// <summary>
+    /// Changes to new colors as a wallpaper transition reaches each part of the bar: the old look stays until the
+    /// new picture arrives under it, then wears away slice by slice.
+    /// </summary>
+    /// <param name="starts">When each slice of the screen's width changes, left to right, in milliseconds after <paramref name="startUtc"/>.</param>
+    /// <param name="soft">How long each slice takes to change.</param>
+    public void Sweep(TopBarSettings settings, WallpaperColors colors, DateTime startUtc, double[] starts, double soft)
+    {
+        EndSweep();
+        double Elapsed() => (DateTime.UtcNow - startUtc).TotalMilliseconds;
+        void Begin()
+        {
+            _sweepWait?.Stop(); _sweepWait = null;
+            var layer = IsVisible && _bar.ActualWidth > 0 && starts.Length > 0 ? System.Windows.Documents.AdornerLayer.GetAdornerLayer(_bar) : null;
+            var picture = layer == null ? null : Snapshot();
+            Apply(settings, colors);
+            if (layer == null || picture == null) return;
+            var left = _bar.TranslatePoint(default, this).X;
+            _sweep = new SweepAdorner(_bar, picture, starts, Math.Max(1, soft), Elapsed, -left, ActualWidth - left);
+            _sweep.Finished += EndSweep;
+            layer.Add(_sweep);
+        }
+        var wait = starts.DefaultIfEmpty().Min() - Elapsed();
+        if (wait < 16) { Begin(); return; }
+        _sweepWait = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(wait) };
+        _sweepWait.Tick += (_, _) => Begin();
+        _sweepWait.Start();
+    }
+
+    private void EndSweep()
+    {
+        _sweepWait?.Stop(); _sweepWait = null;
+        if (_sweep == null) return;
+        _sweep.Stop();
+        System.Windows.Documents.AdornerLayer.GetAdornerLayer(_bar)?.Remove(_sweep);
+        _sweep = null;
+    }
+
+    /// <summary>The bar as it looks now.</summary>
+    private System.Windows.Media.Imaging.BitmapSource Snapshot()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double width = _bar.ActualWidth, height = _bar.ActualHeight;
+        var area = new Rect(0, 0, width, height);
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+            context.DrawRectangle(new VisualBrush(_bar) { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = area,
+                AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, area);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(Math.Max(1, (int)Math.Ceiling(width * dpi.DpiScaleX)), Math.Max(1, (int)Math.Ceiling(height * dpi.DpiScaleY)),
+            dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    /// <summary>The bar's old look over its new one, worn away slice by slice.</summary>
+    private sealed class SweepAdorner : System.Windows.Documents.Adorner
+    {
+        private readonly ImageSource _picture;
+        private readonly Rect _area;
+        private readonly double[] _starts;
+        private readonly double _soft;
+        private readonly Func<double> _elapsed;
+        private readonly LinearGradientBrush _mask;
+        public event Action? Finished;
+
+        /// <param name="from">Where the screen's left edge is, in the bar's own units.</param>
+        /// <param name="to">Where its right edge is.</param>
+        public SweepAdorner(UIElement bar, ImageSource picture, double[] starts, double soft, Func<double> elapsed, double from, double to) : base(bar)
+        {
+            (_picture, _starts, _soft, _elapsed) = (picture, starts, soft, elapsed);
+            _area = new Rect(0, 0, bar.RenderSize.Width, bar.RenderSize.Height);
+            IsHitTestVisible = false;
+            _mask = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new System.Windows.Point(from, 0), EndPoint = new System.Windows.Point(to, 0) };
+            for (var i = 0; i < starts.Length; i++) _mask.GradientStops.Add(new GradientStop(Colors.Black, (i + .5) / starts.Length));
+            Update();
+            CompositionTarget.Rendering += Step;
+        }
+
+        public void Stop() => CompositionTarget.Rendering -= Step;
+
+        private void Step(object? sender, EventArgs e)
+        {
+            if (!Update()) return;
+            Stop();
+            Finished?.Invoke();
+        }
+
+        /// <returns>Whether the old look is all gone.</returns>
+        private bool Update()
+        {
+            var now = _elapsed();
+            var gone = true;
+            for (var i = 0; i < _starts.Length; i++)
+            {
+                var time = Math.Clamp((now - _starts[i]) / _soft, 0, 1);
+                var left = 1 - time * time * (3 - 2 * time);
+                if (left > 0) gone = false;
+                _mask.GradientStops[i].Color = Color.FromArgb((byte)Math.Round(255 * left), 0, 0, 0);
+            }
+            return gone;
+        }
+
+        protected override void OnRender(DrawingContext context)
+        {
+            context.PushOpacityMask(_mask);
+            context.DrawImage(_picture, _area);
+            context.Pop();
+        }
     }
 
     /// <summary>Follows resolution and arrangement changes without redocking every second.</summary>

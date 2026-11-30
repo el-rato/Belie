@@ -30,7 +30,7 @@ internal sealed class WallpaperCoordinator : IDisposable
     private readonly SlideshowController _slideshow;
     private string _currentMediaPath = "";
     private bool _stepping;
-    private readonly WallpaperTransition _transition = new();
+    private readonly WallpaperTransition _transition = new() { TellsBar = true };
     private readonly LiveWallpaperController _live = new();
     private readonly IconSafeLiveController _iconSafeLive = new();
     private readonly TriggerManager _triggers;

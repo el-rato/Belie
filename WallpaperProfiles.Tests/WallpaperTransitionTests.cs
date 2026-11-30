@@ -31,6 +31,19 @@ public sealed class WallpaperTransitionTests
     }
 
     [Fact]
+    public void TheBarIsToldWhenTheTransitionReachesEachPartOfIt()
+    {
+        // A wipe heading down and to the right reaches the top edge before the bottom, and its left before its right.
+        var field = TransitionField.Wipe(160, 90, 30, wave: false);
+        var top = BarColorHandoff.Edge(field, 4, bottom: false);
+        var bottom = BarColorHandoff.Edge(field, 4, bottom: true);
+        Assert.Equal(BarColorHandoff.Slices, top.Length);
+        Assert.True(top.Average() < bottom.Average());
+        for (var i = 1; i < top.Length; i++) Assert.True(top[i - 1] <= top[i]);
+        Assert.All(top.Concat(bottom), time => Assert.InRange(time, 0, 1.0001f));
+    }
+
+    [Fact]
     public void OutlineFillsTheSubjectBeforeSpreading()
     {
         var mask = Blob(160, 90);

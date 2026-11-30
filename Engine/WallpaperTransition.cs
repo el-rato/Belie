@@ -28,12 +28,16 @@ internal sealed class WallpaperTransition : IDisposable
         public required TransitionField? Field;
         public required Color Glow, Line;
         public required TransitionOptions Options;
+        /// <summary>When the new picture reaches each slice of the top and bottom edges, as progress, and how long each slice takes.</summary>
+        public required float[] Top, Bottom;
+        public required float Soft;
         public void Dispose() { Old.Dispose(); New.Dispose(); }
     }
 
     private sealed class Change
     {
         public required List<Scene> Scenes;
+        public required string Path;
         public required Func<Task<bool>> Apply;
         public bool Started;
         public readonly TaskCompletionSource<bool> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -47,6 +51,8 @@ internal sealed class WallpaperTransition : IDisposable
     /// <summary>Frames drawn and time taken by the last transition.</summary>
     internal (int Frames, double Milliseconds) LastRun { get; private set; }
     internal bool EvenWhenCovered { get; init; }
+    /// <summary>Lets the top bar change its colors as the transition reaches it.</summary>
+    internal bool TellsBar { get; init; }
     internal bool IsPlaying { get { lock (_gate) return _playing; } }
 
     /// <summary>
@@ -62,7 +68,7 @@ internal sealed class WallpaperTransition : IDisposable
         try { scenes = await Prepare(() => Load(path, fit, options)); }
         catch (Exception ex) { Logger.Warn("The wallpaper transition could not be prepared: " + ex.Message); }
         if (scenes == null) return await apply();
-        var change = new Change { Scenes = scenes, Apply = apply };
+        var change = new Change { Scenes = scenes, Path = path, Apply = apply };
         Change? replaced = null;
         var start = false;
         lock (_gate)
@@ -129,7 +135,12 @@ internal sealed class WallpaperTransition : IDisposable
                         place.Width / (float)screen.Width, place.Height / (float)screen.Height));
                 }
                 var (field, glow, line, sized) = Plan(next, options, Random.Shared, cutout);
-                scenes.Add(new Scene { Bounds = screen, New = next, Old = Render(old, current.Fit, screen, all), Field = field, Glow = glow, Line = line, Options = sized });
+                // The painter lights a cell when progress * (1 + burn) passes its arrival, and finishes it burn later.
+                var burn = sized.Glow ? (float)sized.GlowLength : 0;
+                float[] Edge(bool bottom) => field == null ? new float[BarColorHandoff.Slices]
+                    : BarColorHandoff.Edge(field, sized.Cell, bottom).Select(arrival => arrival / (1 + burn)).ToArray();
+                scenes.Add(new Scene { Bounds = screen, New = next, Old = Render(old, current.Fit, screen, all), Field = field, Glow = glow, Line = line, Options = sized,
+                    Top = Edge(false), Bottom = Edge(true), Soft = field == null ? 1 : burn / (1 + burn) });
             }
             return scenes;
         }
@@ -307,6 +318,11 @@ internal sealed class WallpaperTransition : IDisposable
             // Drawing the outline takes part of the time, so it gets a little more.
             var length = change.Scenes.Max(scene => scene.Options.Seconds * 1000 * (scene.Field?.Lines.Count > 0 ? 1.1 : 1));
             var clock = Stopwatch.StartNew();
+            if (TellsBar)
+                BarColorHandoff.Publish(new BarColorHandoff(change.Path, DateTime.UtcNow, change.Scenes.Select(scene => new BarColorHandoff.Display(
+                    scene.Bounds.X, scene.Bounds.Y, scene.Bounds.Width, scene.Bounds.Height,
+                    scene.Top.Select(at => at * length).ToArray(), scene.Bottom.Select(at => at * length).ToArray(),
+                    Math.Max(180, scene.Soft * length))).ToArray()));
             var frames = 0;
             var drawn = double.NegativeInfinity;
             Task<bool>? apply = null;
