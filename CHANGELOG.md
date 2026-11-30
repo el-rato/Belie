@@ -1,5 +1,15 @@
 # Belie patch notes
 
+## [4.3.2] - 2026-11-30 - The bar changes color with the transition
+
+### Changed
+
+- **The bar's colors arrive with the new wallpaper.** When the bar takes its colors from the wallpaper, it used to switch as soon as a transition started. Now it keeps its old colors until the transition reaches it, then changes along the bar the same way the new picture sweeps across the screen. A fade changes the bar gently over the whole transition, and a bar at the bottom of the screen follows the bottom edge.
+
+### Updating
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [4.3.1] - 2026-11-28 - A clearer module editor
 
 ### Changed
