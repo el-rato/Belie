@@ -44,6 +44,17 @@ public sealed partial class LibraryWindowTests
         Click(window, "MarketNewestSortButton");
         await WaitUntil(() => !Loading());
         Assert.Contains("sorting=date_added", handler.Requests.Last(r => r.Contains("/search")));
+        // Shuffle sends a seed, and clicking it again deals a new mix.
+        string Seed() => System.Text.RegularExpressions.Regex.Match(handler.Requests.Last(r => r.Contains("/search")), "seed=([A-Za-z0-9]{6})").Groups[1].Value;
+        Click(window, "MarketShuffleSortButton");
+        await WaitUntil(() => !Loading());
+        Assert.Contains("sorting=random", handler.Requests.Last(r => r.Contains("/search")));
+        var firstMix = Seed();
+        Assert.NotEmpty(firstMix);
+        var shuffles = handler.Requests.Count(r => r.Contains("sorting=random"));
+        Click(window, "MarketShuffleSortButton");
+        await WaitUntil(() => !Loading() && handler.Requests.Count(r => r.Contains("sorting=random")) > shuffles);
+        Assert.NotEmpty(Seed());
         Click(window, "MarketTopSortButton");
         await WaitUntil(() => !Loading());
         Assert.Contains("sorting=toplist", handler.Requests.Last(r => r.Contains("/search")));

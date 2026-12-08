@@ -48,20 +48,23 @@ internal sealed class WallhavenClient
     }
 
     public async Task<WallhavenPage> SearchAsync(string query, string sorting, string minimumResolution,
-        int page, CancellationToken token, bool landscapeOnly = false, string purity = SafeOnly)
+        int page, CancellationToken token, bool landscapeOnly = false, string purity = SafeOnly, string seed = "")
     {
+        // A shuffle keeps its order across pages only with the same seed; a new seed is a new shuffle.
+        if (sorting == "random" && !IsValidSeed(seed)) throw new ArgumentException("A shuffle needs a six letter seed.", nameof(seed));
         if (!IsValidPurity(purity)) throw new ArgumentException("Unsupported content filter.", nameof(purity));
         if (IncludesNsfw(purity) && !IsValidApiKey(ApiKey))
             throw new InvalidOperationException("NSFW wallpapers need your Wallhaven API key. Add it with Wallhaven API key.");
         if (page < 1) throw new ArgumentOutOfRangeException(nameof(page));
-        if (sorting is not ("relevance" or "date_added" or "favorites" or "toplist"))
+        if (sorting is not ("relevance" or "date_added" or "favorites" or "toplist" or "random"))
             throw new ArgumentException("Unsupported sort order.", nameof(sorting));
         if (minimumResolution is not ("" or "1920x1080" or "2560x1440" or "3840x2160"))
             throw new ArgumentException("Unsupported resolution.", nameof(minimumResolution));
         var url = $"https://wallhaven.cc/api/v1/search?purity={purity}&categories=111&order=desc"
             + $"&q={Uri.EscapeDataString(query.Trim())}&sorting={sorting}&page={page}&topRange=1M"
             + (minimumResolution.Length > 0 ? "&atleast=" + minimumResolution : "")
-            + (landscapeOnly ? "&ratios=landscape" : "");
+            + (landscapeOnly ? "&ratios=landscape" : "")
+            + (sorting == "random" ? "&seed=" + seed : "");
         using var json = await GetJsonAsync(url, token);
         var root = json.RootElement;
         var meta = root.GetProperty("meta");
@@ -70,6 +73,16 @@ internal sealed class WallhavenClient
             .Where(wallpaper => !landscapeOnly || IsLandscape(wallpaper.Resolution)).ToArray();
         return new(wallpapers, meta.GetProperty("current_page").GetInt32(),
             meta.GetProperty("last_page").GetInt32(), meta.GetProperty("total").GetInt32());
+    }
+
+    /// <summary>Wallhaven's shuffle seed: six letters or digits.</summary>
+    public static bool IsValidSeed(string seed) => seed.Length == 6 && seed.All(char.IsAsciiLetterOrDigit);
+
+    /// <summary>A fresh seed, for a new shuffle.</summary>
+    public static string NewSeed()
+    {
+        const string letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        return string.Create(6, 0, (span, _) => { for (var i = 0; i < span.Length; i++) span[i] = letters[Random.Shared.Next(letters.Length)]; });
     }
 
     private static bool IsLandscape(string resolution)

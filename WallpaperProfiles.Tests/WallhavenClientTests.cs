@@ -13,6 +13,22 @@ namespace WallpaperProfiles.Tests;
 public sealed class WallhavenClientTests
 {
     [Fact]
+    public async Task Shuffle_SendsItsSeed_AndNeedsAValidOne()
+    {
+        using var handler = new MarketplaceHandler(MarketplaceHandler.CreateImage());
+        using var http = new HttpClient(handler);
+        var client = new WallhavenClient(http, throttle: false);
+        await client.SearchAsync("", "random", "", 2, default, seed: "Ab12cd");
+        Assert.Contains("sorting=random", handler.Requests.Last());
+        Assert.Contains("seed=Ab12cd", handler.Requests.Last());
+        await Assert.ThrowsAsync<ArgumentException>(() => client.SearchAsync("", "random", "", 1, default));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.SearchAsync("", "random", "", 1, default, seed: "a&b=cd"));
+        await client.SearchAsync("", "toplist", "", 1, default, seed: "Ab12cd");
+        Assert.DoesNotContain("seed=", handler.Requests.Last());
+        Assert.True(WallhavenClient.IsValidSeed(WallhavenClient.NewSeed()));
+    }
+
+    [Fact]
     public async Task Search_EncodesWebsiteQueryAndFilters_AndReadsTagsAndPagination()
     {
         using var handler = new MarketplaceHandler(MarketplaceHandler.CreateImage());
