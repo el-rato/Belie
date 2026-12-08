@@ -142,11 +142,11 @@ internal static class UserThemes
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Error("The themes folder could not be created.", ex); }
         UiAppearance.LoadUserThemes(Folder);
         if (!Directory.Exists(Folder)) return;
-        _reload = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-        _reload.Tick += (_, _) => { _reload.Stop(); UiAppearance.LoadUserThemes(Folder); };
+        var reload = _reload = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        reload.Tick += (_, _) => { reload.Stop(); UiAppearance.LoadUserThemes(Folder); };
         var dispatcher = Dispatcher.CurrentDispatcher;
         _watcher = new FileSystemWatcher(Folder, "*.json") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size };
-        void Queue() => dispatcher.BeginInvoke(() => { _reload.Stop(); _reload.Start(); });
+        void Queue() => dispatcher.BeginInvoke(() => { reload.Stop(); reload.Start(); });
         _watcher.Changed += (_, _) => Queue(); _watcher.Created += (_, _) => Queue();
         _watcher.Deleted += (_, _) => Queue(); _watcher.Renamed += (_, _) => Queue();
         _watcher.EnableRaisingEvents = true;

@@ -36,6 +36,8 @@ internal partial class LibraryWindow
     private int _marketTotal;
     private string _marketQuery = "";
     private string _marketSorting = "toplist";
+    /// <summary>The shuffle being shown, so more pages continue the same mix.</summary>
+    private string _marketSeed = WallhavenClient.NewSeed();
     private string _marketMinimumResolution = "";
     private bool _marketLandscapeOnly;
     private string _marketPurity = WallhavenClient.SafeOnly;
@@ -221,8 +223,11 @@ internal partial class LibraryWindow
 
     private async void MarketSort_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _marketDownloading || sender is not Button { Tag: string sorting } selected || sorting == _marketSorting) return;
+        if (_busy || _marketDownloading || sender is not Button { Tag: string sorting } selected) return;
+        // Shuffle is the one sort worth asking for again: each click deals a new mix.
+        if (sorting == _marketSorting && sorting != "random") return;
         _marketSorting = sorting;
+        if (sorting == "random") _marketSeed = WallhavenClient.NewSeed();
         foreach (var button in MarketSortBar.Children.OfType<Button>())
         {
             button.ClearValue(Control.BackgroundProperty);
@@ -268,7 +273,7 @@ internal partial class LibraryWindow
         var token = request.Token;
         try
         {
-            var page = await _marketClient.SearchAsync(_marketQuery, _marketSorting, _marketMinimumResolution, _marketPage + 1, token, _marketLandscapeOnly, _marketAppliedPurity);
+            var page = await _marketClient.SearchAsync(_marketQuery, _marketSorting, _marketMinimumResolution, _marketPage + 1, token, _marketLandscapeOnly, _marketAppliedPurity, _marketSeed);
             if (token.IsCancellationRequested || _closed || request != _marketSearchCancellation) return;
             var knownIds = _marketEntries.Select(x => x.Wallpaper.Id).ToHashSet();
             var entries = page.Wallpapers.Where(x => knownIds.Add(x.Id)).Select(x => new MarketEntry(x)).ToArray();

@@ -125,7 +125,9 @@
                         <Button x:Name="MarketTopSortButton" Content="Top this month" Tag="toplist" Click="MarketSort_Click" Style="{StaticResource PillButton}" Background="{DynamicResource AccentSubtleBrush}" Margin="0,0,6,0"/>
                         <Button x:Name="MarketNewestSortButton" Content="Newest" Tag="date_added" Click="MarketSort_Click" Style="{StaticResource PillButton}" Margin="0,0,6,0"/>
                         <Button x:Name="MarketFavoritesSortButton" Content="Most loved" Tag="favorites" Click="MarketSort_Click" Style="{StaticResource PillButton}" Margin="0,0,6,0"/>
-                        <Button x:Name="MarketRelevantSortButton" Content="Relevant" Tag="relevance" Click="MarketSort_Click" Style="{StaticResource PillButton}"/>
+                        <Button x:Name="MarketRelevantSortButton" Content="Relevant" Tag="relevance" Click="MarketSort_Click" Style="{StaticResource PillButton}" Margin="0,0,6,0"/>
+                        <Button x:Name="MarketShuffleSortButton" Content="Shuffle" Tag="random" Click="MarketSort_Click" Style="{StaticResource PillButton}"
+                                ToolTip="A random mix of wallpapers. Click again for a new mix."/>
                     </WrapPanel>
                 </DockPanel>
             </StackPanel>

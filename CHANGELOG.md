@@ -1,5 +1,15 @@
 # Belie patch notes
 
+## [5.1.1] - 2026-12-08 - Shuffle in Discover
+
+### Added
+
+- **Shuffle in Discover.** A new **Shuffle** button shows a random mix of wallpapers from Wallhaven. Click it again for a new mix; **Load more** keeps going with the same one.
+
+### Updating
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.1.0] - 2026-12-08 - A livelier island
 
 ### Added
