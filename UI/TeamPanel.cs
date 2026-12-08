@@ -40,11 +40,13 @@ internal static class TeamService
             var state = CreaturePack.LoadState();
             if (state.CountedAt is { } at && DateTime.UtcNow - at < ifOlderThan) return;
             var count = await GitHubContributions.ReadAsync(state.GitHubUser, token);
-            var streak = TeamProgress.Streak(count.Days, DateOnly.FromDateTime(DateTime.Now));
+            var today = DateOnly.FromDateTime(DateTime.Now);
+            var streak = TeamProgress.Streak(count.Days, today);
+            var thisWeek = TeamProgress.ThisWeek(count.Days, today);
             Update(saved =>
             {
                 CreaturePack.Fill(saved, CreaturePack.Installed());
-                TeamProgress.Gain(saved, count.Total, streak);
+                TeamProgress.Gain(saved, count.Total, streak, thisWeek, today);
                 saved.Login = count.Login; saved.CountedAt = DateTime.UtcNow;
             });
         }
@@ -112,7 +114,7 @@ internal sealed class TeamPanel : System.Windows.Controls.UserControl
         title.Children.Add(Words("Team", 22, _text));
         _body.Children.Add(title);
         var trainer = state.LastTotal < 0 ? "Not counted yet"
-            : $"{(state.Login.Length > 0 ? state.Login : "Trainer")}  ·  {state.LastTotal} contributions  ·  streak {state.Streak} ×{TeamProgress.Multiplier(state.Streak):0.0}";
+            : $"{(state.Login.Length > 0 ? state.Login : "Trainer")}  ·  {state.LastTotal} contributions  ·  streak {state.Streak} ×{TeamProgress.Multiplier(state.Streak):0.0}  ·  {NewWeek()}";
         _body.Children.Add(Words(_status.Length > 0 ? _status : trainer, 14, _faint, new Thickness(0, 10, 0, 14)));
         _body.Children.Add(Rule());
 
@@ -123,8 +125,8 @@ internal sealed class TeamPanel : System.Windows.Controls.UserControl
         {
             var dot = new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = $"{TeamProgress.Badges[i].Name}: {TeamProgress.Badges[i].Contributions} contributions" };
-            if (i < earned) dot.Background = new SolidColorBrush(Mint);
-            else if (i == earned) { dot.BorderThickness = new Thickness(1.5); dot.BorderBrush = new SolidColorBrush(Mint); }
+            if (i < earned) dot.Background = _accent;
+            else if (i == earned) { dot.BorderThickness = new Thickness(1.5); dot.BorderBrush = _accent; }
             else dot.Background = _line;
             badges.Children.Add(dot);
         }
@@ -145,6 +147,13 @@ internal sealed class TeamPanel : System.Windows.Controls.UserControl
         _body.Children.Add(row);
     }
 
+    /// <summary>When the levels start over, in words.</summary>
+    internal static string NewWeek()
+    {
+        var days = TeamProgress.DaysToNewWeek(DateOnly.FromDateTime(DateTime.Now));
+        return days == 1 ? "levels reset tomorrow" : $"levels reset in {days} days";
+    }
+
     private FrameworkElement MemberRow(Creature creature, TeamMember member, int index, bool leader)
     {
         var grid = new Grid { Margin = new Thickness(0, 5, 0, 5), Cursor = System.Windows.Input.Cursors.Hand, Background = Brushes.Transparent, ToolTip = leader ? null : "Make " + creature.Name + " the leader" };
@@ -158,7 +167,7 @@ internal sealed class TeamPanel : System.Windows.Controls.UserControl
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var line = new StackPanel { Orientation = Orientation.Horizontal };
         line.Children.Add(Words(creature.Name, 17, _text));
-        if (leader) line.Children.Add(Words("leader", 13, new SolidColorBrush(Mint), new Thickness(8, 0, 0, 0)));
+        if (leader) line.Children.Add(Words("leader", 13, _accent, new Thickness(8, 0, 0, 0)));
         names.Children.Add(line);
         var types = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
         foreach (var type in creature.Types)
@@ -169,7 +178,9 @@ internal sealed class TeamPanel : System.Windows.Controls.UserControl
         names.Children.Add(types);
         Grid.SetColumn(names, 1); grid.Children.Add(names);
 
-        var level = Words("Lv " + TeamProgress.Level(member.Xp), 14, _faint);
+        // The level follows the bar's accent, so it changes with the theme or the wallpaper.
+        var level = Words("Lv " + TeamProgress.Level(member.Xp), 14, _accent);
+        level.FontWeight = FontWeights.SemiBold;
         Grid.SetColumn(level, 2); grid.Children.Add(level);
 
         var track = new Border { Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = _line };

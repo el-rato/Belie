@@ -71,18 +71,25 @@ internal sealed class SwitcherPage : SettingsPage<AppSettings>
         Pick("Behind the cards", "SwitcherBackdrop", new[] { new Choice<SwitcherBackdrop>(SwitcherBackdrop.None, "Your desktop"), new(SwitcherBackdrop.Dimmed, "Your desktop, dimmed"),
             new(SwitcherBackdrop.Preview, "The wallpaper, full size"), new(SwitcherBackdrop.Blurred, "The wallpaper, blurred") }, settings.SwitcherBackdrop, (to, value) => to.SwitcherBackdrop = value);
         var size = Slide("Size", "SwitcherSize", 12, 70, 1, Math.Round(settings.SwitcherSize * 100), "%", (to, value) => to.SwitcherSize = value / 100);
-        var slant = Slide("Slant", "SwitcherSlant", -35, 35, 1, settings.SwitcherSlant, "°", (to, value) => to.SwitcherSlant = value);
-        var sides = Slide("Cards on each side", "SwitcherSides", 1, 5, 1, settings.SwitcherSides, "", (to, value) => to.SwitcherSides = (int)Math.Round(value));
-        var spacing = Slide("Space between cards", "SwitcherSpacing", -40, 80, 1, settings.SwitcherSpacing, " px", (to, value) => to.SwitcherSpacing = value);
-        var radius = Slide("Roundness", "SwitcherRadius", 0, 60, 1, settings.SwitcherRadius, " px", (to, value) => to.SwitcherRadius = value);
-        var outline = Slide("Outline", "SwitcherOutline", 0, 6, .5, settings.SwitcherOutline, " px", (to, value) => to.SwitcherOutline = value);
-        var color = Color("Outline color", "SwitcherOutlineColor", settings.SwitcherOutlineColor, (to, value) => to.SwitcherOutlineColor = value, optional: true);
-        Slide("Place on the screen", "SwitcherPosition", 0, 100, 5, Math.Round(settings.SwitcherPosition * 100), "%", (to, value) => to.SwitcherPosition = value / 100);
-        Hint("0% is the top of the screen, 100% the bottom.");
-        var speed = Slide("Speed", "SwitcherSpeed", 0, 400, 25, Math.Round(settings.SwitcherSpeed * 100), "%", (to, value) => to.SwitcherSpeed = value / 100);
         Switch("Show names", "SwitcherNames", settings.SwitcherNames, (to, value) => to.SwitcherNames = value);
-        Switch("Show the colors each wallpaper gives the bar", "SwitcherColors", settings.SwitcherColors, (to, value) => to.SwitcherColors = value);
         Switch("Stay open after choosing", "SwitcherStaysOpen", settings.SwitcherStaysOpen, (to, value) => to.SwitcherStaysOpen = value);
+        Slider slant = null!, sides = null!, spacing = null!, radius = null!, outline = null!, speed = null!;
+        TextBox color = null!;
+        Folded("Cards", "SwitcherCardsFold", () =>
+        {
+            slant = Slide("Slant", "SwitcherSlant", -35, 35, 1, settings.SwitcherSlant, "°", (to, value) => to.SwitcherSlant = value);
+            sides = Slide("Cards on each side", "SwitcherSides", 1, 5, 1, settings.SwitcherSides, "", (to, value) => to.SwitcherSides = (int)Math.Round(value));
+            spacing = Slide("Space between", "SwitcherSpacing", -40, 80, 1, settings.SwitcherSpacing, " px", (to, value) => to.SwitcherSpacing = value);
+            radius = Slide("Roundness", "SwitcherRadius", 0, 60, 1, settings.SwitcherRadius, " px", (to, value) => to.SwitcherRadius = value);
+            outline = Slide("Outline", "SwitcherOutline", 0, 6, .5, settings.SwitcherOutline, " px", (to, value) => to.SwitcherOutline = value);
+            color = Color("Outline color", "SwitcherOutlineColor", settings.SwitcherOutlineColor, (to, value) => to.SwitcherOutlineColor = value, optional: true);
+        });
+        Folded("Placement and motion", "SwitcherMotionFold", () =>
+        {
+            Slide("Height on the screen", "SwitcherPosition", 0, 100, 5, Math.Round(settings.SwitcherPosition * 100), "%", (to, value) => to.SwitcherPosition = value / 100);
+            speed = Slide("Speed", "SwitcherSpeed", 0, 400, 25, Math.Round(settings.SwitcherSpeed * 100), "%", (to, value) => to.SwitcherSpeed = value / 100);
+            Switch("Show the bar colors of each wallpaper", "SwitcherColors", settings.SwitcherColors, (to, value) => to.SwitcherColors = value);
+        });
 
         Tab("Keys");
         Keys("Open the switcher", "SwitcherKeys", settings.SwitcherKeys, (to, value) => to.SwitcherKeys = value);
@@ -91,10 +98,8 @@ internal sealed class SwitcherPage : SettingsPage<AppSettings>
         Hint("Click a box and press the keys. Backspace turns them off.");
         _problem = Hint("");
         _problem.Visibility = Visibility.Collapsed;
-        Heading("In the switcher");
-        Hint("Arrows or the wheel move along, Enter or a click on the large card chooses, Tab looks through your other profiles, R jumps somewhere random, and Esc closes.");
-        Heading("From the bar");
-        Hint("Add the Wallpaper module on the Top bar page: click it to open the switcher, scroll over it to step through the wallpapers.");
+        Folded("Keys inside the switcher", "SwitcherHelpFold", () =>
+            Hint("Arrows or the wheel move, Enter chooses, Tab changes profile, R picks at random, Esc closes. The bar's Wallpaper module opens it too."));
 
         _look = () => new SwitcherLook(((Choice<SwitcherLayout>)layout.SelectedItem).Value, size.Value / 100, slant.Value, spacing.Value * .4, radius.Value * .4, outline.Value * .7, (int)sides.Value, speed.Value / 100);
         _outline = () => new SolidColorBrush(HexColor.TryParse(color.Text, out var chosen) ? chosen : System.Windows.Media.Color.FromRgb(12, 13, 16));

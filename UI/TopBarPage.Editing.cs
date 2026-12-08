@@ -55,16 +55,6 @@ internal sealed partial class TopBarPage
     /// <summary>Stands in for a color or menu button, so every box lines up in one column.</summary>
     private static FrameworkElement Gap() => new Border { Width = 42 };
 
-    /// <summary>A fold that holds settings few people need, so the editor stays short.</summary>
-    private void Folded(string title, string id, Action build)
-    {
-        var body = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var fold = new Expander { Header = title, Content = body, Margin = new Thickness(2, 0, 0, 10) };
-        AutomationProperties.SetAutomationId(fold, id);
-        Add(fold);
-        Into(body, build);
-    }
-
     /// <summary>What an empty color box means: the bar's own text or background color.</summary>
     private string Inherited(string property) => property == "background" ? _shown.BackgroundColor : _shown.TextColor;
 

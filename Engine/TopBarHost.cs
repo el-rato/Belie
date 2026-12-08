@@ -280,6 +280,29 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         // An island shows changes as they happen, so it is told about them sooner.
         if (_ticks++ % 2 == 0 || _settings.Shows(BarModuleKind.Island)) { UpdateReadings(); RefreshMedia(); }
         if (_ticks % 5 == 1) RefreshWeather();
+        if (_ticks % 2 == 1 && _settings.Shows(BarModuleKind.Island) && _settings.IslandOnWallpaper) TellWallpaper();
+        if (_settings.Shows(BarModuleKind.Island) && _settings.IslandOnNotifications) TellNotifications();
+    }
+
+    private readonly NotificationWatcher _notifications = new();
+
+    /// <summary>Lets the island show a new notification, such as a message.</summary>
+    private async void TellNotifications()
+    {
+        var notice = await _notifications.CheckAsync(_settings.IslandIgnoredApps);
+        if (notice == null || _disposed) return;
+        foreach (var window in _windows.Values) window.Notify(notice);
+    }
+
+    /// <summary>Lets the island show a new wallpaper. Asking Windows is quick, but it is still kept off every tick.</summary>
+    private void TellWallpaper()
+    {
+        try
+        {
+            var path = WallpaperTransition.CurrentWallpaper().Path;
+            foreach (var window in _windows.Values) window.UpdateWallpaper(path);
+        }
+        catch (Exception ex) { Logger.Warn("The wallpaper could not be read for the island: " + ex.Message); }
     }
 
     /// <summary>Asking for the network and the volume can take a while, and animations must not wait for it.</summary>
@@ -363,7 +386,9 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
     {
         try
         {
-            var report = _settings.Shows(BarModuleKind.Weather) ? await WeatherSource.GetAsync(_settings.WeatherPlace, _settings.WeatherFahrenheit) : null;
+            var shows = _settings.Shows(BarModuleKind.Weather);
+            if (shows && _settings.WeatherPlace.Trim().Length == 0) WeatherLocation.AskOnce();
+            var report = shows ? await WeatherSource.GetAsync(_settings.WeatherPlace, _settings.WeatherFahrenheit) : null;
             if (!_disposed) foreach (var window in _windows.Values) window.UpdateWeather(report);
         }
         catch (Exception ex) { Logger.Error("Showing the weather failed.", ex); }

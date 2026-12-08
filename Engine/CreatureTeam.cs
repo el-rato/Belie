@@ -43,9 +43,31 @@ internal static class TeamProgress
         return streak;
     }
 
-    /// <summary>Hands out the experience from contributions made since the last count.</summary>
-    public static void Gain(TeamState state, int total, int streak)
+    /// <summary>The Monday a day's week starts on.</summary>
+    public static DateOnly WeekStart(DateOnly day) => day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+
+    /// <summary>Contributions from this week's Monday up to today.</summary>
+    public static int ThisWeek(IReadOnlyDictionary<DateOnly, int> days, DateOnly today)
     {
+        var start = WeekStart(today);
+        return days.Where(day => day.Key >= start && day.Key <= today).Sum(day => Math.Max(0, day.Value));
+    }
+
+    /// <summary>Days until the levels start over, 1 to 7.</summary>
+    public static int DaysToNewWeek(DateOnly today) => 7 - ((int)today.DayOfWeek + 6) % 7;
+
+    /// <summary>Hands out the experience from contributions made since the last count.</summary>
+    /// <param name="thisWeek">Contributions so far this week, given with <paramref name="today"/>.</param>
+    /// <param name="today">With it, levels start over each Monday; without it, they keep growing.</param>
+    public static void Gain(TeamState state, int total, int streak, int thisWeek = 0, DateOnly? today = null)
+    {
+        if (today is { } day && state.Week != WeekStart(day))
+        {
+            // A new week: everyone is back at level 1 and grows from what was done since Monday.
+            foreach (var member in state.Members) member.Xp = 0;
+            state.Week = WeekStart(day);
+            state.LastTotal = Math.Max(0, total - Math.Max(0, thisWeek));
+        }
         // The first count only sets where the team starts, as if it had been there all year.
         var gained = state.LastTotal < 0 ? total : Math.Max(0, total - state.LastTotal);
         state.LastTotal = total; state.Streak = streak;

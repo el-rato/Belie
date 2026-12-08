@@ -91,7 +91,8 @@ internal partial class App : System.Windows.Application
             var barIndex = Array.FindIndex(e.Args, a => a.Equals(TopBarProcess.HostArgument, StringComparison.OrdinalIgnoreCase));
             if (barIndex >= 0 || e.Args.Any(a => a.Equals("--widget-host", StringComparison.OrdinalIgnoreCase)))
             {
-                ConfigureRendering(interactiveShell: false);
+                // The bar moves (its island grows and shrinks), and a see-through window drawn on the CPU cannot keep up.
+                ConfigureRendering(interactiveShell: barIndex >= 0);
                 // Widgets and bars come and go; only the hosts decide when to end.
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 string? Argument(int index) => index >= 0 && index + 1 < e.Args.Length ? e.Args[index + 1] : null;

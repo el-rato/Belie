@@ -63,6 +63,7 @@ internal partial class MainWindow : Window
     public MainWindow(WallpaperCoordinator coordinator, ProfileStore store, SettingsStore settingsStore, LibraryStore? libraryStore = null, ProfileShortcutManager? profileShortcuts = null)
     {
         InitializeComponent();
+        ProfileWallpaperList.DraggedOut += ShowWallpaperBin;
         InstalledVersionText.Text = $"Belie {AppUpdater.CurrentVersion.ToString(3)}";
         if (AppPaths.IsDevBuild)
         {

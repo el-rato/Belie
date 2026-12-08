@@ -31,6 +31,32 @@ internal static class DraftGuard
         return true;
     }
 
+    /// <summary>Asks before something is removed. Cancel is the default, so Enter does not remove anything.</summary>
+    internal static bool ConfirmRemoval(Window? owner, string title, string detail, string action)
+    {
+        var dialog = new Window { Title = title, Width = 430, SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = owner, ShowInTaskbar = false, FontSize = 14 };
+        dialog.SetResourceReference(Window.BackgroundProperty, "BgBrush");
+        dialog.SetResourceReference(Window.ForegroundProperty, "TextPrimaryBrush");
+        var content = new StackPanel { Margin = new Thickness(24) };
+        content.Children.Add(new TextBlock { Text = title, FontSize = 22, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        var description = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 24) };
+        description.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        content.Children.Add(description);
+        var commands = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "Cancel", MinWidth = 82, MinHeight = 36, IsCancel = true, IsDefault = true };
+        var remove = new Button { Content = action, MinWidth = 110, MinHeight = 36, Margin = new Thickness(8, 0, 0, 0) };
+        remove.SetResourceReference(FrameworkElement.StyleProperty, "DangerButton");
+        remove.Click += (_, _) => dialog.DialogResult = true;
+        commands.Children.Add(cancel);
+        commands.Children.Add(remove);
+        content.Children.Add(commands);
+        UiAppearance.SetDialogContent(dialog, content, title);
+        dialog.Loaded += (_, _) => cancel.Focus();
+        return dialog.ShowDialog() == true;
+    }
+
     private static DraftChoice Ask(Window? owner, string subject)
     {
         var result = DraftChoice.Cancel;

@@ -135,6 +135,13 @@ internal sealed class WallhavenClient
         return output.ToArray();
     }
 
+    /// <summary>Where <see cref="DownloadAsync"/> saves a wallpaper in <paramref name="folder"/>, or null for one it cannot save.</summary>
+    public static string? DownloadPath(WallhavenWallpaper wallpaper, string folder)
+    {
+        var extension = Path.GetExtension(wallpaper.ImageUrl.AbsolutePath).ToLowerInvariant();
+        return extension is ".jpg" or ".jpeg" or ".png" ? Path.Combine(folder, "wallhaven-" + wallpaper.Id + extension) : null;
+    }
+
     public async Task<string> DownloadAsync(WallhavenWallpaper wallpaper, string folder,
         IProgress<int>? progress, CancellationToken token)
     {
@@ -144,7 +151,7 @@ internal sealed class WallhavenClient
         if (extension is not (".jpg" or ".jpeg" or ".png"))
             throw new InvalidDataException("This image format is not supported.");
         Directory.CreateDirectory(folder);
-        var destination = Path.Combine(folder, "wallhaven-" + wallpaper.Id + extension);
+        var destination = DownloadPath(wallpaper, folder)!;
         // Reuse a completed download without overwriting a user's existing file.
         if (File.Exists(destination)) return destination;
         var temporary = Path.Combine(folder, "." + Guid.NewGuid().ToString("N") + ".part");

@@ -285,7 +285,11 @@ internal sealed class WeatherWidgetView : InfoWidgetView
         Show();
         if (_reading || _typing.IsEnabled || !IsVisible) return;
         _reading = true;
-        try { _report = await WeatherSource.GetAsync(Widget.Content, Widget.WeatherFahrenheit); Show(); }
+        try
+        {
+            if (string.IsNullOrWhiteSpace(Widget.Content)) WeatherLocation.AskOnce();
+            _report = await WeatherSource.GetAsync(Widget.Content, Widget.WeatherFahrenheit); Show();
+        }
         catch (Exception ex) { Infrastructure.Logger.Error("Showing the weather failed.", ex); }
         finally { _reading = false; }
     }

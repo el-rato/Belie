@@ -21,12 +21,13 @@ namespace WallpaperProfiles.UI;
 /// A page of settings that saves itself. Every save starts from what is stored now and changes only what this page
 /// shows, so pages that share a file do not undo each other.
 /// </summary>
-internal abstract class SettingsPage<T> : System.Windows.Controls.UserControl where T : class
+internal abstract partial class SettingsPage<T> : System.Windows.Controls.UserControl where T : class
 {
     protected sealed record Choice<TValue>(TValue Value, string Name) { public override string ToString() => Name; }
     private sealed record Owner(IntPtr Handle) : System.Windows.Forms.IWin32Window;
 
     private readonly TabControl _tabs = new();
+    private readonly Grid _overlay = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 18, VerticalAlignment = VerticalAlignment.Center };
     private readonly DispatcherTimer _saving = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly List<Action<T>> _apply = new();
@@ -51,12 +52,26 @@ internal abstract class SettingsPage<T> : System.Windows.Controls.UserControl wh
         var layout = new DockPanel { Margin = new Thickness(36, 26, 36, 14), MaxWidth = 940, HorizontalAlignment = HorizontalAlignment.Stretch };
         DockPanel.SetDock(top, Dock.Top);
         layout.Children.Add(top); layout.Children.Add(_tabs);
-        Content = layout;
+        // Things that float over the settings, such as a bin to drop on, go in a layer above them.
+        var stack = new Grid();
+        stack.Children.Add(layout); stack.Children.Add(_overlay);
+        Content = stack;
+        // The wheel scrolls the settings wherever the pointer is, also over the heading and the margins around them.
+        Background = System.Windows.Media.Brushes.Transparent;
+        MouseWheel += (_, e) =>
+        {
+            if (e.Handled || _tabs.SelectedContent is not ScrollViewer scroll) return;
+            for (var notch = 0; notch < 3; notch++) { if (e.Delta > 0) scroll.LineUp(); else scroll.LineDown(); }
+            e.Handled = true;
+        };
         _saving.Tick += (_, _) => SaveNow();
         // Leaving the page must not lose a change that is still waiting.
         IsVisibleChanged += (_, _) => { if (!IsVisible && _saving.IsEnabled) SaveNow(); };
         Unloaded += (_, _) => { if (_saving.IsEnabled) SaveNow(); };
     }
+
+    /// <summary>Puts an element over the whole page, once.</summary>
+    protected void Overlay(UIElement element) { if (VisualTreeHelper.GetParent(element) == null && LogicalTreeHelper.GetParent(element) == null) _overlay.Children.Add(element); }
 
     protected abstract T Load();
     protected abstract void Store(T settings);
@@ -119,6 +134,16 @@ internal abstract class SettingsPage<T> : System.Windows.Controls.UserControl wh
         (_panel, _group) = (panel, null);
         try { build(); }
         finally { (_panel, _group) = (outer, group); }
+    }
+
+    /// <summary>A fold that holds settings few people need, so the page stays short.</summary>
+    protected void Folded(string title, string id, Action build)
+    {
+        var body = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var fold = new Expander { Header = title, Content = body, Margin = new Thickness(2, 0, 0, 10) };
+        AutomationProperties.SetAutomationId(fold, id);
+        Add(fold);
+        Into(body, build);
     }
 
     protected void Add(UIElement element) { _group = null; _panel.Children.Add(element); }
@@ -192,11 +217,12 @@ internal abstract class SettingsPage<T> : System.Windows.Controls.UserControl wh
         return box;
     }
 
-    protected Slider Slide(string label, string id, double low, double high, double step, double value, string unit, Action<T, double> set)
+    /// <param name="zero">Shown instead of the number at 0, such as "Auto".</param>
+    protected Slider Slide(string label, string id, double low, double high, double step, double value, string unit, Action<T, double> set, string? zero = null)
     {
         var slider = new Slider { Minimum = low, Maximum = high, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, Width = 160, Value = value };
         var shown = new TextBlock { Width = 60, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        void Show() => shown.Text = Math.Round(slider.Value, 2).ToString(CultureInfo.CurrentCulture) + unit;
+        void Show() => shown.Text = zero != null && slider.Value == 0 ? zero : Math.Round(slider.Value, 2).ToString(CultureInfo.CurrentCulture) + unit;
         Show();
         slider.ValueChanged += (_, _) => { Show(); Changed(); };
         OnSave(settings => set(settings, slider.Value));
@@ -208,6 +234,8 @@ internal abstract class SettingsPage<T> : System.Windows.Controls.UserControl wh
     protected TextBox Text(string label, string id, string value, Action<T, string> set, string hint = "", bool whenDone = false)
     {
         var box = new TextBox { Text = value, Width = 220, ToolTip = hint.Length > 0 ? "For example: " + hint : null };
+        // An empty box says what it is for, so it never looks like a black hole.
+        Placeholder.SetText(box, hint.Length > 0 ? "e.g. " + hint.Split(',')[0].Trim() : label);
         var done = value;
         if (!whenDone) box.TextChanged += (_, _) => Changed();
         else

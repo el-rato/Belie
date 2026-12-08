@@ -150,6 +150,42 @@ public sealed partial class LibraryWindowTests
         PumpUntil(() => wallpapers.Items.Cast<string>().SequenceEqual(new[] { imagePath, secondWallpaper }));
         Click(main, "SaveProfileButton");
         Assert.True(File.Exists(secondWallpaper));
+        // Dragging a card out of the row shows the bin, and dropping it there takes the wallpaper out of the profile.
+        var bin = (Border)main.FindName("WallpaperBin");
+        Assert.Equal(Visibility.Collapsed, bin.Visibility);
+        typeof(MainWindow).GetMethod("ShowWallpaperBin", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, new object?[] { secondWallpaper });
+        Assert.Equal(Visibility.Visible, bin.Visibility);
+        System.Windows.DragEventArgs DropOnBin()
+        {
+        var binDrop = (System.Windows.DragEventArgs)Activator.CreateInstance(typeof(System.Windows.DragEventArgs), BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object[] { ((WallpaperThumbnailList)wallpapers).CreateDragData(secondWallpaper), System.Windows.DragDropKeyStates.None, System.Windows.DragDropEffects.Move, bin, new System.Windows.Point(4, 4) },
+            CultureInfo.InvariantCulture)!;
+        binDrop.RoutedEvent = UIElement.DropEvent;
+        bin.RaiseEvent(binDrop);
+        return binDrop;
+        }
+        var asked = new List<string>();
+        main.ConfirmRemoveWallpaperAction = path => { asked.Add(path); return asked.Count > 1; };
+        Assert.Equal(System.Windows.DragDropEffects.Move, DropOnBin().Effects);
+        PumpUntil(() => asked.Count == 1);
+        Assert.Equal(new[] { imagePath, secondWallpaper }, wallpapers.Items.Cast<string>()); // Cancelled, so it stays.
+        Assert.False(main.IsDraftDirty);
+        typeof(MainWindow).GetMethod("ShowWallpaperBin", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, new object?[] { secondWallpaper });
+        DropOnBin();
+        PumpUntil(() => wallpapers.Items.Cast<string>().SequenceEqual(new[] { imagePath }));
+        Assert.True(main.IsDraftDirty);
+        Assert.True(((Button)main.FindName("DiscardProfileButton")).IsEnabled);
+        Click(main, "DiscardProfileButton"); // Discard brings it back without leaving the profile.
+        PumpUntil(() => wallpapers.Items.Cast<string>().SequenceEqual(new[] { imagePath, secondWallpaper }));
+        Assert.False(main.IsDraftDirty);
+        Assert.False(((Button)main.FindName("DiscardProfileButton")).IsEnabled);
+        typeof(MainWindow).GetMethod("ShowWallpaperBin", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, new object?[] { secondWallpaper });
+        DropOnBin();
+        PumpUntil(() => wallpapers.Items.Cast<string>().SequenceEqual(new[] { imagePath }));
+        Click(main, "SaveProfileButton");
+        Assert.Empty(Assert.Single(profiles.LoadAll()).AdditionalWallpaperPaths);
+        Assert.True(File.Exists(secondWallpaper)); // Only the profile forgets it.
+        Assert.False(main.CanRemoveWallpaper(dir));
         Click(main, "AddFromLibraryButton");
         librarySearch.Text = "Sky beyond";
         gallery.SelectedIndex = 0;

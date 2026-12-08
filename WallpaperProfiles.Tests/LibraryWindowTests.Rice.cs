@@ -82,9 +82,16 @@ public sealed partial class LibraryWindowTests
         island.UpdateMusic(song);
         Assert.Equal(IslandFace.Idle, island.Face); // Already playing when the bar started.
         Assert.True(island.Goal.Width > idle.Width);
-        island.UpdateMusic(song with { Title = "Another" });
+        island.UpdateMusic(song with { Title = "Another", IsPlaying = true, Start = TimeSpan.Zero, End = TimeSpan.FromSeconds(200), Position = TimeSpan.FromSeconds(50), UpdatedAt = DateTimeOffset.UtcNow });
         Assert.Equal(IslandFace.Track, island.Face);
-        Assert.Equal(new Size(settings.IslandWidth, 30 * settings.IslandGrowth), island.Goal);
+        // The song's bar is filled the moment it grows, before anything has been laid out.
+        Assert.InRange(island.Progress, .24, .27);
+        // The song and its artist are in the accent, as the progress bar is.
+        Assert.Same(Brushes.Orange, Within<TextBlock>(island).Single(text => text.Text == "Another").Foreground);
+        Assert.Same(Brushes.Orange, Within<TextBlock>(island).Single(text => text.Text == song.Artist).Foreground);
+        // Grown, it fits the song, no wider than the width set for it.
+        Assert.Equal(30 * settings.IslandGrowth, island.Goal.Height);
+        Assert.InRange(island.Goal.Width, idle.Width + 1, settings.IslandWidth);
         // Only the face that shows may listen to the music and draw it.
         static bool Seen(DependencyObject? item) => item is not UIElement element || element.Visibility == Visibility.Visible && Seen(LogicalTreeHelper.GetParent(item));
         Assert.Equal(2, Within<AudioSpectrumView>(island).Count());
@@ -93,8 +100,31 @@ public sealed partial class LibraryWindowTests
         Assert.Equal(IslandFace.Track, island.Face);
         island.UpdateVolume(44, false);
         Assert.Equal(IslandFace.Volume, island.Face);
+        Assert.True(island.ShowsBubble); // The music waits beside the volume.
         island.UpdateWorkspace(1, "1"); island.UpdateWorkspace(2, "Mail");
         Assert.Equal(IslandFace.Workspace, island.Face);
+        // A player that blinks out, or two players taking turns, is not a new song.
+        island.Dismiss();
+        island.UpdateMusic(new NowPlayingState());
+        island.UpdateMusic(song with { Title = "Another" });
+        Assert.Equal(IslandFace.Idle, island.Face);
+        island.UpdateMusic(song);
+        island.UpdateMusic(song with { Title = "Another" });
+        Assert.Equal(IslandFace.Idle, island.Face);
+        island.Notify(new IslandNotice("WhatsApp", "Maya", "Are we still on for tonight?", null));
+        Assert.Equal(IslandFace.Notification, island.Face);
+        Assert.Equal(30 * settings.IslandGrowth, island.Goal.Height);
+        Assert.True(island.ShowsBubble);
+        Assert.Contains(Within<TextBlock>(island), text => text.Text == "Are we still on for tonight?");
+        island.Dismiss();
+        Assert.NotEqual(IslandFace.Notification, island.Face);
+        // Who it is from can be shown without what it says.
+        var quiet = new TopBarSettings { AnimationsEnabled = false, IslandNotificationText = false }.Normalize();
+        island.Apply(quiet, new BarLook { Background = Brushes.Black }, Brushes.Black, Brushes.White, Brushes.Orange, 30, preview: true);
+        island.Notify(new IslandNotice("WhatsApp", "Maya", "A secret", null));
+        Assert.DoesNotContain(Within<TextBlock>(island), text => text.Text.Contains("A secret"));
+        Assert.True(NotificationWatcher.Ignores("WhatsApp Beta", new[] { "whatsapp" }));
+        Assert.False(NotificationWatcher.Ignores("Discord", new[] { "whatsapp" }));
 
         // It reaches past the bar, which still reserves only its own height.
         var bar = new TopBarWindow("test") { IsPreview = true };
@@ -118,7 +148,38 @@ public sealed partial class LibraryWindowTests
         Draw("island-track.png");
         Assert.True(live.Frame.TranslatePoint(new Point(0, live.Frame.ActualHeight), scene).Y > rice.Height);
         Assert.Equal(640, live.Frame.TranslatePoint(new Point(live.Frame.ActualWidth / 2, 0), scene).X, 0);
+        live.UpdateVolume(30, false); live.UpdateVolume(36, false);
+        Draw("island-alert.png");
+        live.Notify(new IslandNotice("WhatsApp", "Maya", "Are we still on for tonight? I can bring the snacks", null, 1));
+        Draw("island-notification.png");
         bar.Close();
+
+        // The same island can be a notch, joined to the screen's edge, with its look set without a stylesheet.
+        var notched = BarRice.BuiltIn.Single(item => item.Name == "Notch").ApplyTo(new TopBarSettings { AnimationsEnabled = false });
+        Assert.Equal(IslandShape.Notch, notched.IslandShape);
+        Assert.True(notched.Shows(BarModuleKind.Island));
+        notched.IslandBackground = "#102030"; notched.IslandHeight = 24;
+        var notchBar = new TopBarWindow("test") { IsPreview = true };
+        notchBar.Apply(notched.Normalize());
+        notchBar.UpdateClock(new DateTime(2026, 11, 25, 21, 41, 0));
+        var notchContent = (FrameworkElement)notchBar.Content;
+        notchBar.Content = null;
+        var notchScene = new Grid { Width = 1280, Height = 110 };
+        notchScene.Children.Add(notchContent);
+        void Lay() { notchScene.Measure(new Size(1280, 110)); notchScene.Arrange(new Rect(0, 0, 1280, 110)); notchScene.UpdateLayout(); }
+        Lay();
+        var notch = Within<BarIsland>(notchContent).Single();
+        Assert.Equal(Color.FromRgb(0x10, 0x20, 0x30), ((SolidColorBrush)notch.Frame.Background).Color);
+        Assert.Equal(24, notch.Goal.Height);
+        // It reaches up to the top of the screen.
+        Assert.Equal(0, notch.Frame.TranslatePoint(default, notchScene).Y, 0);
+        notchBar.Close();
+        // A rule for #island in the stylesheet still has the last word.
+        var styled = new TopBarSettings { IslandBackground = "#102030", Css = "#island { background: #405060; }", Center = new() { new BarModule(BarModuleKind.Island) }, Left = new(), Right = new() }.Normalize();
+        var styledBar = new TopBarWindow("test") { IsPreview = true };
+        styledBar.Apply(styled);
+        Assert.Equal(Color.FromRgb(0x40, 0x50, 0x60), ((SolidColorBrush)Within<BarIsland>((FrameworkElement)styledBar.Content).Single().Frame.Background).Color);
+        styledBar.Close();
     }
 
     private static void CheckLooks(string dir)

@@ -71,30 +71,30 @@ internal sealed class BarRice
             {
                 Style = TopBarStyle.Islands, Colors = TopBarColors.Wallpaper, Height = 38, FontFamily = "Silkscreen, Press Start 2P, VT323, Cascadia Mono, Consolas", FontSize = 14, ModuleSpacing = 16, Opacity = 1,
                 WorkspaceLabels = WorkspaceLabelStyle.Pills, WorkspaceDot = 7, WorkspaceDotOpen = 18, WorkspaceSpacing = 12, VisualizerSkin = SpectrumSkin.Mirrored, VisualizerBars = 14,
+                IslandBackground = "#0C0D10", IslandHeight = 28, IslandBold = true,
                 Left = List(M(BarModuleKind.Workspaces)), Center = List(M(BarModuleKind.Island)),
                 Right = List(M(BarModuleKind.Volume, format: "{icon}"), M(BarModuleKind.Network, format: "{icon}"), M(BarModuleKind.Wallpaper))
             },
             Css = """
                 /* Nothing behind the sides; the island floats on its own. */
                 .left, .center, .right { background: transparent; shape: none; padding: 0 6px; }
-                #island { background: #0c0d10; height: 28px; font-weight: bold; }
                 #volume icon { color: #e0645c; }
                 #workspaces button.empty, #workspaces button.occupied { background: #a9b2bd; }
                 """
         },
         new()
         {
-            Name = "Notch", About = "A notch joined to the top of the screen, with plain text on both sides.",
+            Name = "Notch", About = "The island as a notch joined to the top of the screen, with plain text on both sides. It grows when the track changes.",
             Look = new TopBarSettings
             {
                 Colors = TopBarColors.Wallpaper, Height = 34, FontFamily = "Segoe UI Variable Text, Segoe UI", FontSize = 13, ModuleSpacing = 18, Opacity = 1, CornerRadius = 14,
                 WorkspaceLabels = WorkspaceLabelStyle.Pills, WorkspaceDot = 8, WorkspaceDotOpen = 24,
-                Left = List(M(BarModuleKind.Workspaces), M(BarModuleKind.Title)), Center = List(M(BarModuleKind.Clock), M(BarModuleKind.Visualizer)), VisualizerBars = 9, VisualizerWidth = 54, VisualizerSkin = SpectrumSkin.Mirrored,
-                ClockFormat = "ddd d MMM  HH:mm", Right = List(M(BarModuleKind.Media), M(BarModuleKind.Volume), M(BarModuleKind.Battery), M(BarModuleKind.Wallpaper))
+                IslandShape = IslandShape.Notch, IslandBackground = "#0B0C0F",
+                Left = List(M(BarModuleKind.Workspaces), M(BarModuleKind.Title)), Center = List(M(BarModuleKind.Island)), VisualizerBars = 9, VisualizerWidth = 54, VisualizerSkin = SpectrumSkin.Mirrored,
+                ClockFormat = "ddd d MMM  HH:mm", Right = List(M(BarModuleKind.Volume), M(BarModuleKind.Battery), M(BarModuleKind.Wallpaper))
             },
             Css = """
-                .left, .right { background: transparent; shape: none; }
-                .center { shape: notch; background: #0b0c0f; border-radius: 14px; padding: 0 18px; }
+                .left, .center, .right { background: transparent; shape: none; }
                 #title { opacity: .7; }
                 """
         },

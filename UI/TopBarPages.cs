@@ -11,6 +11,9 @@ using Button = System.Windows.Controls.Button;
 using ComboBox = System.Windows.Controls.ComboBox;
 using Orientation = System.Windows.Controls.Orientation;
 using TextBox = System.Windows.Controls.TextBox;
+using DragEventArgs = System.Windows.DragEventArgs;
+using DragDropEffects = System.Windows.DragDropEffects;
+using DragDrop = System.Windows.DragDrop;
 
 namespace WallpaperProfiles.UI;
 
@@ -53,6 +56,8 @@ internal abstract class BarSettingsPage : SettingsPage<TopBarSettings>
     }
 }
 
+internal enum WeatherFrom { Here, Place, Off }
+
 internal sealed partial class TopBarPage : BarSettingsPage
 {
     private static readonly (BarModuleKind Kind, string Name, string About)[] ModuleNames =
@@ -64,7 +69,7 @@ internal sealed partial class TopBarPage : BarSettingsPage
         (BarModuleKind.Disk, "Disk", "How full the system drive is"), (BarModuleKind.Network, "Network", "Download and upload speed"),
         (BarModuleKind.Volume, "Volume", "Scroll to change, click to mute"), (BarModuleKind.Battery, "Battery", "Charge, when there is a battery"),
         (BarModuleKind.Uptime, "Uptime", "Time since Windows started"), (BarModuleKind.Weather, "Weather", "Now; click for the forecast"),
-        (BarModuleKind.Island, "Island", "Clock and music that grow when something happens"), (BarModuleKind.Wallpaper, "Wallpaper", "Opens the switcher; scroll to go through wallpapers"),
+        (BarModuleKind.Island, "Pulse", "Clock and music that pop out when something happens"), (BarModuleKind.Wallpaper, "Wallpaper", "Opens the switcher; scroll to go through wallpapers"),
         (BarModuleKind.Text, "Text", "Your own words or symbol"), (BarModuleKind.Launcher, "Launcher", "Opens an app, file or address"),
         (BarModuleKind.Script, "Script", "Shows what a command of yours writes"), (BarModuleKind.Separator, "Separator", "A line or symbol between modules"),
         (BarModuleKind.Team, "Team", "Your creature team's leader; click for the team")
@@ -112,13 +117,19 @@ internal sealed partial class TopBarPage : BarSettingsPage
             DockPanel.SetDock(add, Dock.Right);
             header.Children.Add(add);
             header.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-            _rows[part] = new WrapPanel { MinHeight = 44 };
+            _rows[part] = new WrapPanel { MinHeight = 44, AllowDrop = true, Background = System.Windows.Media.Brushes.Transparent };
+            var target = index;
+            _rows[part].DragOver += (_, e) => DragOverRow(target, e);
+            _rows[part].DragEnter += (_, e) => DragOverRow(target, e);
+            _rows[part].DragLeave += (_, _) => HideMarker();
+            _rows[part].Drop += (_, e) => DropOnRow(target, e);
             var body = new StackPanel(); body.Children.Add(header); body.Children.Add(_rows[part]);
             var card = new Border { Child = body, CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 8, 14, 10), Margin = new Thickness(0, 0, 0, 10) };
             card.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             Add(card);
         }
         ShowModules();
+        Bin();
         OnSave(to => (to.Left, to.Center, to.Right) = (Copy(0), Copy(1), Copy(2)));
         _edited = null; _editor.Children.Clear();
         Detach(_editor); Add(_editor);
@@ -172,9 +183,10 @@ internal sealed partial class TopBarPage : BarSettingsPage
 
         Tab("Clock and music");
         Switch("24-hour time", "TopBarUse24Hour", settings.Use24Hour, (to, value) => to.Use24Hour = value);
-        Text("Clock format", "TopBarClockFormat", settings.ClockFormat, (to, value) => to.ClockFormat = Format(value, "Clock format"), "HH:mm:ss, or ddd HH:mm");
-        Text("Date format", "TopBarDateFormat", settings.DateFormat, (to, value) => to.DateFormat = Format(value, "Date format"), "ddd d MMM");
-        Hint("Leave a format empty for the usual one.");
+        FormatPick("Clock", "TopBarClockFormat", settings.ClockFormat, new[] { "HH:mm", "HH:mm:ss", "h:mm tt", "ddd HH:mm", "ddd h:mm tt" },
+            (to, value) => to.ClockFormat = Format(value, "Clock format"), settings.Use24Hour ? DateTime.Now.ToString("HH:mm", CultureInfo.CurrentCulture) : DateTime.Now.ToString("h:mm tt", CultureInfo.CurrentCulture));
+        FormatPick("Date", "TopBarDateFormat", settings.DateFormat, new[] { "ddd d MMM", "dddd d MMMM", "d MMM yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd" },
+            (to, value) => to.DateFormat = Format(value, "Date format"), DateTime.Now.ToString("ddd d MMM", CultureInfo.CurrentCulture));
         Heading("Music");
         Pick("Show as", "TopBarMediaStyle", new[] { new Choice<BarMediaStyle>(BarMediaStyle.Cover, "Cover and title"), new(BarMediaStyle.Text, "Title only"), new(BarMediaStyle.Controls, "Cover, title and buttons"), new(BarMediaStyle.CoverOnly, "Cover only") },
             settings.MediaStyle, (to, value) => to.MediaStyle = value);
@@ -188,24 +200,130 @@ internal sealed partial class TopBarPage : BarSettingsPage
         Slide("Visualizer bars", "TopBarVisualizerBars", 3, 64, 1, settings.VisualizerBars, "", (to, value) => to.VisualizerBars = (int)Math.Round(value));
         Slide("Visualizer width", "TopBarVisualizerWidth", 16, 400, 2, settings.VisualizerWidth, " px", (to, value) => to.VisualizerWidth = value);
         Heading("Weather");
-        Text("Place", "TopBarWeatherPlace", settings.WeatherPlace, (to, value) => to.WeatherPlace = value, "Lisbon", whenDone: true);
-        Switch("Fahrenheit", "TopBarFahrenheit", settings.WeatherFahrenheit, (to, value) => to.WeatherFahrenheit = value);
-        Hint("Only while a weather module or widget is in use, Belie sends this place name to open-meteo.com to look up its weather. Leave it empty to send nothing.");
+        var typed = settings.WeatherPlace.Trim().Length > 0;
+        var allowed = WeatherLocation.Allowed;
+        var from = typed ? WeatherFrom.Place : allowed == true ? WeatherFrom.Here : WeatherFrom.Off;
+        var where = Pick("Weather for", "TopBarWeatherFrom", new[] { new Choice<WeatherFrom>(WeatherFrom.Here, "Where I am"), new(WeatherFrom.Place, "A place I choose"), new(WeatherFrom.Off, "No weather") },
+            from, (to, value) =>
+            {
+                if (value != WeatherFrom.Place) to.WeatherPlace = "";
+                // Only a change made here answers the location question; saving other settings leaves it alone.
+                if (value == from) return;
+                if (value == WeatherFrom.Here) WeatherLocation.Allowed = true;
+                else if (value == WeatherFrom.Off) WeatherLocation.Allowed = false;
+            });
+        var place = Text("Place", "TopBarWeatherPlace", settings.WeatherPlace, (to, value) => { if (((Choice<WeatherFrom>)where.SelectedItem).Value == WeatherFrom.Place) to.WeatherPlace = value; }, "Lisbon", whenDone: true);
+        var placeRow = (FrameworkElement)place.Parent;
+        void ShowPlace() => placeRow.Visibility = ((Choice<WeatherFrom>)where.SelectedItem).Value == WeatherFrom.Place ? Visibility.Visible : Visibility.Collapsed;
+        where.SelectionChanged += (_, _) => ShowPlace();
+        ShowPlace();
+        var fahrenheit = Switch("Fahrenheit", "TopBarFahrenheit", settings.WeatherFahrenheit, (to, value) => to.WeatherFahrenheit = value);
+        // Says straight away what the weather is, or why there is none, and where it shows.
+        var weatherNow = Hint("");
+        AutomationProperties.SetAutomationId(weatherNow, "TopBarWeatherNow");
+        Button addWeather = null!;
+        var checking = 0;
+        addWeather = Press("Add Weather to the bar", "TopBarAddWeather", () => { AddModule(BarModuleKind.Weather, 2); CheckWeather(); });
+        addWeather.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+        Add(addWeather);
+        async void CheckWeather()
+        {
+            addWeather.Visibility = _modules.SelectMany(list => list).Any(module => module.Kind == BarModuleKind.Weather) ? Visibility.Collapsed : Visibility.Visible;
+            var choice = ((Choice<WeatherFrom>)where.SelectedItem).Value;
+            var shown = addWeather.Visibility == Visibility.Visible ? " It is not on the bar yet." : "";
+            if (choice == WeatherFrom.Off) { weatherNow.Text = "No weather is looked up."; return; }
+            if (choice == WeatherFrom.Place && place.Text.Trim().Length == 0) { weatherNow.Text = "Type a place."; return; }
+            if (choice == WeatherFrom.Here && WeatherLocation.Allowed != true) WeatherLocation.Allowed = true;
+            var ticket = ++checking;
+            weatherNow.Text = "Looking up the weather…";
+            var report = await WeatherSource.GetAsync(choice == WeatherFrom.Place ? place.Text : "", fahrenheit.IsChecked == true);
+            if (ticket != checking) return;
+            weatherNow.Text = report != null ? $"Now {report.Degrees(report.Temperature)}, {WeatherSource.Describe(report.Code).ToLowerInvariant()}, in {report.Place}.{shown}"
+                : choice == WeatherFrom.Here && WeatherLocation.Problem.Length > 0 ? WeatherLocation.Problem
+                : choice == WeatherFrom.Place ? "That place was not found, or there is no connection." : "The weather could not be read. Check the connection.";
+        }
+        where.SelectionChanged += (_, _) => CheckWeather();
+        place.LostKeyboardFocus += (_, _) => CheckWeather();
+        place.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) CheckWeather(); };
+        fahrenheit.Checked += (_, _) => CheckWeather(); fahrenheit.Unchecked += (_, _) => CheckWeather();
+        weatherNow.Loaded += (_, _) => CheckWeather();
+        Hint("Only while weather is shown, Belie sends open-meteo.com the place you chose or, for where you are, your position from Windows rounded to about a kilometre.");
 
-        Tab("Island");
-        if (!settings.Shows(BarModuleKind.Island)) Hint("Add the Island module to the bar to see these.");
+        Tab("Pulse");
+        if (!settings.Shows(BarModuleKind.Island)) Hint("Add Pulse to the bar to see these.");
+        ShapePicker(settings.IslandShape);
         Switch("Clock", "IslandClock", settings.IslandShowsClock, (to, value) => to.IslandShowsClock = value);
-        Switch("Music and visualizer", "IslandMusic", settings.IslandShowsMusic, (to, value) => to.IslandShowsMusic = value);
-        Heading("Grows");
-        Switch("When the track changes", "IslandOnTrack", settings.IslandOnTrack, (to, value) => to.IslandOnTrack = value);
-        Switch("When you point at it", "IslandOnHover", settings.IslandOnHover, (to, value) => to.IslandOnHover = value);
-        Switch("When the volume changes", "IslandOnVolume", settings.IslandOnVolume, (to, value) => to.IslandOnVolume = value);
-        Switch("When the workspace changes", "IslandOnWorkspace", settings.IslandOnWorkspace, (to, value) => to.IslandOnWorkspace = value);
-        Slide("Stays grown for", "IslandSeconds", 1, 15, .5, settings.IslandSeconds, " s", (to, value) => to.IslandSeconds = value);
-        Slide("Grown width", "IslandWidth", 160, 900, 10, settings.IslandWidth, " px", (to, value) => to.IslandWidth = value);
-        Slide("Grown height", "IslandGrowth", 1, 4, .1, settings.IslandGrowth, " × bar", (to, value) => to.IslandGrowth = value);
+        Switch("Music", "IslandMusic", settings.IslandShowsMusic, (to, value) => to.IslandShowsMusic = value);
+        Switch("Music controls", "IslandMusicControls", settings.IslandMusicControls, (to, value) => to.IslandMusicControls = value);
+        Heading("Pops out for");
+        Switch("New track", "IslandOnTrack", settings.IslandOnTrack, (to, value) => to.IslandOnTrack = value);
+        Switch("Hover", "IslandOnHover", settings.IslandOnHover, (to, value) => to.IslandOnHover = value);
+        Switch("Volume", "IslandOnVolume", settings.IslandOnVolume, (to, value) => to.IslandOnVolume = value);
+        Switch("Workspace", "IslandOnWorkspace", settings.IslandOnWorkspace, (to, value) => to.IslandOnWorkspace = value);
+        Switch("Wallpaper", "IslandOnWallpaper", settings.IslandOnWallpaper, (to, value) => to.IslandOnWallpaper = value);
+        Switch("Battery", "IslandOnBattery", settings.IslandOnBattery, (to, value) => to.IslandOnBattery = value);
+        Switch("Caps and Num Lock", "IslandOnLockKeys", settings.IslandOnLockKeys, (to, value) => to.IslandOnLockKeys = value);
+        Switch("Notifications", "IslandOnNotifications", settings.IslandOnNotifications, (to, value) => to.IslandOnNotifications = value);
+        Switch("Message text", "IslandNotificationText", settings.IslandNotificationText, (to, value) => to.IslandNotificationText = value);
+        AppPicker("Ignored apps", "IslandIgnoredApps", string.Join(", ", settings.IslandIgnoredApps), (to, value) => to.IslandIgnoredApps = Apps(value));
+        Heading("Size");
+        Slide("Height", "IslandHeight", 0, 64, 1, settings.IslandHeight, " px", (to, value) => to.IslandHeight = value, "Auto");
+        Slide("Roundness", "IslandRoundness", 0, 100, 5, settings.IslandRoundness, "%", (to, value) => to.IslandRoundness = value);
+        Slide("Open width", "IslandWidth", 160, 900, 10, settings.IslandWidth, " px", (to, value) => to.IslandWidth = value);
+        Slide("Open height", "IslandGrowth", 1, 4, .1, settings.IslandGrowth, " × bar", (to, value) => to.IslandGrowth = value);
+        Slide("Stays open", "IslandSeconds", 1, 15, .5, settings.IslandSeconds, " s", (to, value) => to.IslandSeconds = value);
+        Heading("Look");
+        var islandFont = FontBox(settings.IslandFont, _ => Changed());
+        islandFont.Width = 220;
+        OnSave(to => to.IslandFont = islandFont.Text.Trim());
+        Row("Font", "IslandFont", islandFont);
+        Switch("Bold", "IslandBold", settings.IslandBold, (to, value) => to.IslandBold = value);
+        Color("Background", "IslandBackground", settings.IslandBackground, (to, value) => to.IslandBackground = value, optional: true);
+        Color("Text", "IslandText", settings.IslandTextColor, (to, value) => to.IslandTextColor = value, optional: true);
+        Color("Accent", "IslandAccent", settings.IslandAccentColor, (to, value) => to.IslandAccentColor = value, optional: true);
 
         BuildStylesheet();
+    }
+
+    /// <summary>Two cards, each a small picture of the shape, so the difference shows at a glance.</summary>
+    private void ShapePicker(IslandShape value)
+    {
+        var chosen = value;
+        var cards = new StackPanel { Orientation = Orientation.Horizontal };
+        var buttons = new List<(Button Card, IslandShape Shape)>();
+        void Show()
+        {
+            foreach (var (card, shape) in buttons)
+            {
+                var on = shape == chosen;
+                card.SetResourceReference(BackgroundProperty, on ? "AccentSubtleBrush" : "CardHoverBrush");
+                card.SetResourceReference(BorderBrushProperty, on ? "AccentBrush" : "CardEdgeBrush");
+                card.SetResourceReference(ForegroundProperty, on ? "AccentTextBrush" : "TextPrimaryBrush");
+            }
+        }
+        foreach (var (shape, name) in new[] { (IslandShape.Island, "Island"), (IslandShape.Notch, "Notch") })
+        {
+            // A strip of screen with its top edge, and the shape on it: floating below the edge, or hanging from it.
+            var screen = new Grid { Width = 88, Height = 34, ClipToBounds = true };
+            var edge = new Border { Height = 2, VerticalAlignment = VerticalAlignment.Top, Opacity = .5 };
+            edge.SetResourceReference(Border.BackgroundProperty, "TextSecondaryBrush");
+            var form = new BarFrame { Width = 44, Height = 14, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+                CornerRadius = new CornerRadius(7), Margin = new Thickness(0, shape == IslandShape.Notch ? 0 : 9, 0, 0) };
+            form.Shape(shape == IslandShape.Notch, false);
+            form.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            screen.Children.Add(edge); screen.Children.Add(form);
+            var face = new StackPanel();
+            face.Children.Add(screen);
+            face.Children.Add(new TextBlock { Text = name, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
+            var card = Press("", "IslandShape" + name, () => { chosen = shape; Show(); Changed(); });
+            card.Content = face; card.Padding = new Thickness(14, 10, 14, 8); card.BorderThickness = new Thickness(1.5);
+            AutomationProperties.SetName(card, name);
+            buttons.Add((card, shape));
+            cards.Children.Add(card);
+        }
+        Show();
+        OnSave(to => to.IslandShape = chosen);
+        Row("Shape", "IslandShape", cards);
     }
 
     internal static string PlayerName(NowPlayingLayout layout) => layout switch
@@ -285,29 +403,184 @@ internal sealed partial class TopBarPage : BarSettingsPage
         }
     }
 
+    private const string DragFormat = "BelieBarModule";
+    private readonly Border _marker = new() { Width = 3, Height = 30, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 0, 8, 8), IsHitTestVisible = false };
+
+    /// <summary>Where in a row a dragged module would land: before the first chip the pointer is ahead of.</summary>
+    private int DropIndex(int part, DragEventArgs e)
+    {
+        var row = _rows[part];
+        var point = e.GetPosition(row);
+        var chips = row.Children.OfType<Border>().Where(child => child != _marker).ToList();
+        for (var i = 0; i < chips.Count; i++)
+        {
+            var box = chips[i].TransformToAncestor(row).TransformBounds(new Rect(chips[i].RenderSize));
+            if (point.Y < box.Top) return i;
+            if (point.Y <= box.Bottom + 8 && point.X < box.Left + box.Width / 2) return i;
+        }
+        return chips.Count;
+    }
+
+    private void HideMarker() { if (_marker.Parent is System.Windows.Controls.Panel panel) panel.Children.Remove(_marker); }
+
+    private void DragOverRow(int part, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (!e.Data.GetDataPresent(DragFormat)) { e.Effects = DragDropEffects.None; return; }
+        e.Effects = DragDropEffects.Move;
+        var index = DropIndex(part, e);
+        _marker.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+        var row = _rows[part];
+        // The marker goes in among the chips; an empty row's "Nothing here" stays put.
+        var at = row.Children.OfType<Border>().Where(child => child != _marker).Skip(index).FirstOrDefault() is { } next ? row.Children.IndexOf(next) : row.Children.Count;
+        if (_marker.Parent == row && (row.Children.IndexOf(_marker) == at || row.Children.IndexOf(_marker) == at - 1)) return;
+        HideMarker();
+        row.Children.Insert(Math.Min(at, row.Children.Count), _marker);
+    }
+
+    private void DropOnRow(int part, DragEventArgs e)
+    {
+        e.Handled = true;
+        HideMarker();
+        if (e.Data.GetData(DragFormat) is not BarModule module) return;
+        var from = Array.FindIndex(_modules, list => list.Contains(module));
+        if (from < 0) return;
+        MoveTo(module, part, DropIndex(part, e));
+    }
+
+    internal void Remove(BarModule module)
+    {
+        foreach (var list in _modules) if (list.Remove(module)) { ShowModules(); Changed(); return; }
+    }
+
+    private Border? _bin;
+    private System.Windows.Media.ScaleTransform? _binScale;
+
+    /// <summary>A bin at the bottom of the page while a module is dragged. Dropping one on it takes it off the bar.</summary>
+    private Border Bin()
+    {
+        if (_bin != null) return _bin;
+        var icon = new TextBlock { Text = "\uE74D", FontSize = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        icon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+        var words = new TextBlock { Text = "Drop here to remove it from the bar", VerticalAlignment = VerticalAlignment.Center, FontSize = 14 };
+        var inside = new StackPanel { Orientation = Orientation.Horizontal };
+        inside.Children.Add(icon); inside.Children.Add(words);
+        _binScale = new System.Windows.Media.ScaleTransform(1, 1);
+        _bin = new Border
+        {
+            Child = inside, CornerRadius = new CornerRadius(22), Padding = new Thickness(22, 14, 22, 14), BorderThickness = new Thickness(1.5),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 28),
+            AllowDrop = true, Visibility = Visibility.Collapsed, Opacity = 0, RenderTransform = _binScale, RenderTransformOrigin = new System.Windows.Point(.5, .5),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Opacity = .35 }
+        };
+        _bin.SetResourceReference(Border.BackgroundProperty, "SurfaceRaisedBrush");
+        _bin.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+        _bin.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextPrimaryBrush");
+        AutomationProperties.SetAutomationId(_bin, "TopBarModuleBin");
+        AutomationProperties.SetName(_bin, "Remove module");
+        void Hot(bool hot)
+        {
+            _bin.SetResourceReference(Border.BorderBrushProperty, hot ? "DangerBrush" : "BorderBrush");
+            if (hot) icon.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush"); else icon.ClearValue(TextBlock.ForegroundProperty);
+            Grow(hot ? 1.08 : 1);
+        }
+        void Over(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            var takes = e.Data.GetDataPresent(DragFormat);
+            e.Effects = takes ? DragDropEffects.Move : DragDropEffects.None;
+            Hot(takes);
+        }
+        _bin.DragEnter += Over; _bin.DragOver += Over;
+        _bin.DragLeave += (_, _) => Hot(false);
+        _bin.Drop += (_, e) =>
+        {
+            e.Handled = true;
+            Hot(false);
+            if (e.Data.GetData(DragFormat) is BarModule module) { e.Effects = DragDropEffects.Move; Remove(module); }
+        };
+        Overlay(_bin);
+        return _bin;
+    }
+
+    private void Grow(double to)
+    {
+        if (_binScale == null) return;
+        if (!SystemParameters.ClientAreaAnimation) { _binScale.ScaleX = _binScale.ScaleY = to; return; }
+        var grow = new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(140)) { EasingFunction = new System.Windows.Media.Animation.CubicEase() };
+        _binScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, grow);
+        _binScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, grow);
+    }
+
+    internal void ShowBin(bool show)
+    {
+        var bin = Bin();
+        bin.BeginAnimation(OpacityProperty, null);
+        if (show)
+        {
+            bin.Visibility = Visibility.Visible;
+            if (_binScale != null) { _binScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, null); _binScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, null); _binScale.ScaleX = _binScale.ScaleY = .9; }
+            Grow(1);
+        }
+        if (!SystemParameters.ClientAreaAnimation) { bin.Opacity = show ? 1 : 0; if (!show) bin.Visibility = Visibility.Collapsed; return; }
+        var fade = new System.Windows.Media.Animation.DoubleAnimation(show ? 1 : 0, TimeSpan.FromMilliseconds(show ? 140 : 110));
+        if (!show) fade.Completed += (_, _) => { if (bin.Opacity < .01) bin.Visibility = Visibility.Collapsed; };
+        bin.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>Puts a module at a place in a row, the same one or another.</summary>
+    internal void MoveTo(BarModule module, int part, int index)
+    {
+        var from = Array.FindIndex(_modules, list => list.Contains(module));
+        if (from < 0) return;
+        var old = _modules[from].IndexOf(module);
+        _modules[from].RemoveAt(old);
+        if (from == part && index > old) index--;
+        _modules[part].Insert(Math.Clamp(index, 0, _modules[part].Count), module);
+        ShowModules(); Changed();
+    }
+
     private FrameworkElement Chip(int part, int index)
     {
         var module = _modules[part][index];
         var name = NameOf(module.Kind);
-        Button Small(string glyph, string label, Action click, bool enabled = true)
-        {
-            var button = new Button { Content = glyph, Width = 28, Height = 28, MinHeight = 0, Padding = new Thickness(0), FontSize = 10, BorderThickness = new Thickness(0), IsEnabled = enabled, ToolTip = label };
-            button.SetResourceReference(FontFamilyProperty, "IconFont");
-            AutomationProperties.SetName(button, label + ": " + name);
-            button.Click += (_, _) => click();
-            return button;
-        }
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(Small("", "Move left", () => Move(part, index, -1), part > 0 || index > 0));
         var open = new Button { Content = module.Text.Length > 0 ? module.Text : name, FontSize = 13, MinHeight = 0, Height = 28, Padding = new Thickness(6, 0, 6, 0), BorderThickness = new Thickness(0),
-            ToolTip = ModuleNames.First(item => item.Kind == module.Kind).About + ". Click to change it." };
+            ToolTip = ModuleNames.First(item => item.Kind == module.Kind).About + ". Click to change it, or drag it to move it.", Cursor = System.Windows.Input.Cursors.SizeAll };
         AutomationProperties.SetName(open, "Change: " + name);
         open.Click += (_, _) => { Edit(_edited == module ? null : module); _editor.BringIntoView(); };
         row.Children.Add(open);
-        row.Children.Add(Small("", "Move right", () => Move(part, index, 1), part < 2 || index < _modules[part].Count - 1));
-        row.Children.Add(Small("", "Remove", () => { _modules[part].RemoveAt(index); ShowModules(); Changed(); }));
+        // Dragging does it all with a mouse; the menu does the same from the keyboard (the menu key or Shift+F10).
+        var menu = new System.Windows.Controls.ContextMenu();
+        System.Windows.Controls.MenuItem Item(string header, Action click, bool enabled = true)
+        {
+            var item = new System.Windows.Controls.MenuItem { Header = header, IsEnabled = enabled };
+            item.Click += (_, _) => click();
+            menu.Items.Add(item);
+            return item;
+        }
+        Item("Move left", () => Move(part, index, -1), part > 0 || index > 0);
+        Item("Move right", () => Move(part, index, 1), part < 2 || index < _modules[part].Count - 1);
+        Item("Remove", () => Remove(module));
+        open.ContextMenu = menu;
         var chip = new Border { Child = row, CornerRadius = new CornerRadius(8), Padding = new Thickness(3), Margin = new Thickness(0, 0, 8, 8) };
         chip.SetResourceReference(Border.BackgroundProperty, "SurfaceRaisedBrush");
+        // Pressing the name and moving a little picks the module up; letting go without moving still opens it.
+        System.Windows.Point? pressed = null;
+        open.PreviewMouseLeftButtonDown += (_, e) => pressed = e.GetPosition(chip);
+        open.PreviewMouseLeftButtonUp += (_, _) => pressed = null;
+        open.PreviewMouseMove += (_, e) =>
+        {
+            if (pressed is not { } start || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) return;
+            var moved = e.GetPosition(chip) - start;
+            if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            pressed = null;
+            chip.Opacity = .45;
+            ShowBin(true);
+            try { DragDrop.DoDragDrop(chip, new System.Windows.DataObject(DragFormat, module), DragDropEffects.Move); }
+            finally { chip.Opacity = 1; HideMarker(); ShowBin(false); }
+            e.Handled = true;
+        };
         return chip;
     }
 }
@@ -349,13 +622,13 @@ internal sealed class WorkspacesPage : BarSettingsPage
             && new TopBarSettings { WorkspacesEnabled = true, WorkspaceCount = TopBarSettings.MaxWorkspaces, Shortcuts = WorkspaceShortcutModifier.Alt }.WorkspaceFor(gesture!) != null)
             .Select(profile => $"{profile.KeyboardShortcut} ({profile.Name})").ToArray();
         if (shared.Length > 0) Hint($"Also profile shortcuts: {string.Join(", ", shared)}. These open the workspace, then apply its profile below, or the shortcut's own if none is chosen.");
-        Text("Apps that stay on every workspace", "TopBarPinnedApps", string.Join(", ", settings.PinnedApps), (to, value) => to.PinnedApps = Apps(value), "Spotify, Discord");
+        AppPicker("Apps that stay on every workspace", "TopBarPinnedApps", string.Join(", ", settings.PinnedApps), (to, value) => to.PinnedApps = Apps(value));
         Switch("Remember which workspace each app opens on", "TopBarRememberApps", settings.RememberAppWorkspaces, (to, value) => to.RememberAppWorkspaces = value);
         Hint("Send a window to a workspace with the shortcut or the bar, and its app opens there from then on, taking you along.");
         // The bar adds to this list while the page is open, so it is only written when edited here.
         var appWorkspaces = FormatAppWorkspaces(settings.AppWorkspaces);
-        Text("Apps and their workspaces", "TopBarAppWorkspaces", appWorkspaces,
-            (to, value) => { if (value != appWorkspaces) to.AppWorkspaces = ParseAppWorkspaces(value); }, "firefox: 2, spotify: 3");
+        AppPicker("Apps and their workspaces", "TopBarAppWorkspaces", appWorkspaces,
+            (to, value) => { if (value != appWorkspaces) to.AppWorkspaces = ParseAppWorkspaces(value); }, () => count.SelectedItem is Choice<int> chosen ? chosen.Value : TopBarSettings.MaxWorkspaces);
         Switch("Keep popout players and calls on every workspace", "TopBarStickyPopouts", settings.StickyPopouts, (to, value) => to.StickyPopouts = value);
         Hint("Picture-in-picture videos and small always-on-top windows, such as mini players and call windows, stay visible when you switch workspaces.");
 
@@ -365,7 +638,8 @@ internal sealed class WorkspacesPage : BarSettingsPage
         var names = new TextBox[TopBarSettings.MaxWorkspaces]; var boxes = new ComboBox[TopBarSettings.MaxWorkspaces]; var rows = new DockPanel[TopBarSettings.MaxWorkspaces];
         for (var i = 0; i < rows.Length; i++)
         {
-            names[i] = new TextBox { Text = settings.WorkspaceName(i + 1), Width = 130, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Name" };
+            names[i] = new TextBox { Text = settings.WorkspaceName(i + 1), Width = 130, Margin = new Thickness(0, 0, 8, 0), ToolTip = "A name for the bar, if you like" };
+            Placeholder.SetText(names[i], "Name");
             AutomationProperties.SetAutomationId(names[i], "TopBarName" + (i + 1)); AutomationProperties.SetName(names[i], $"Workspace {i + 1} name");
             var selected = settings.WorkspaceProfiles.GetValueOrDefault(i + 1);
             boxes[i] = new ComboBox { ItemsSource = choices, SelectedItem = choices.FirstOrDefault(choice => choice.Id == selected) ?? choices[0], Width = 200 };

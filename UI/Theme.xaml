@@ -1127,4 +1127,133 @@
         </Style.Triggers>
     </Style>
 
+    <!-- Navigation icons: two-tone line drawings in the theme's accent, so they follow built-in and custom themes. -->
+    <Style x:Key="IconLine" TargetType="Shape">
+        <Setter Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="StrokeThickness" Value="1.7"/>
+        <Setter Property="StrokeLineJoin" Value="Round"/>
+        <Setter Property="StrokeStartLineCap" Value="Round"/>
+        <Setter Property="StrokeEndLineCap" Value="Round"/>
+    </Style>
+    <Style x:Key="IconFill" TargetType="Shape">
+        <Setter Property="Fill" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="Opacity" Value="0.26"/>
+    </Style>
+    <Style x:Key="IconDot" TargetType="Shape">
+        <Setter Property="Fill" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <ControlTemplate x:Key="Icon.Home" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Path Data="M4 10.2 12 3.8l8 6.4V18.5A2 2 0 0 1 18 20.5H6A2 2 0 0 1 4 18.5Z" Style="{StaticResource IconFill}"/>
+                <Path Data="M4 10.2 12 3.8l8 6.4V18.5A2 2 0 0 1 18 20.5H6A2 2 0 0 1 4 18.5Z" Style="{StaticResource IconLine}"/>
+                <Path Data="M9.8 20.5v-5.2a1 1 0 0 1 1-1h2.4a1 1 0 0 1 1 1v5.2" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Profiles" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Path Data="M12 3.5 20.5 8 12 12.5 3.5 8Z" Style="{StaticResource IconFill}"/>
+                <Path Data="M12 3.5 20.5 8 12 12.5 3.5 8Z" Style="{StaticResource IconLine}"/>
+                <Path Data="M3.5 12 12 16.5 20.5 12" Style="{StaticResource IconLine}"/>
+                <Path Data="M3.5 16 12 20.5 20.5 16" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Widgets" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Rectangle Canvas.Left="3.5" Canvas.Top="3.5" Width="7" Height="7" RadiusX="2" RadiusY="2" Style="{StaticResource IconFill}"/>
+                <Rectangle Canvas.Left="3.5" Canvas.Top="3.5" Width="7" Height="7" RadiusX="2" RadiusY="2" Style="{StaticResource IconLine}"/>
+                <Rectangle Canvas.Left="13.5" Canvas.Top="13.5" Width="7" Height="7" RadiusX="2" RadiusY="2" Style="{StaticResource IconFill}"/>
+                <Rectangle Canvas.Left="13.5" Canvas.Top="13.5" Width="7" Height="7" RadiusX="2" RadiusY="2" Style="{StaticResource IconLine}"/>
+                <Rectangle Canvas.Left="3.5" Canvas.Top="13.5" Width="7" Height="7" RadiusX="2" RadiusY="2" Style="{StaticResource IconLine}"/>
+                <Ellipse Canvas.Left="13.5" Canvas.Top="3.5" Width="7.0" Height="7.0" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Library" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Rectangle Canvas.Left="3" Canvas.Top="4.5" Width="18" Height="15" RadiusX="3" RadiusY="3" Style="{StaticResource IconFill}"/>
+                <Rectangle Canvas.Left="3" Canvas.Top="4.5" Width="18" Height="15" RadiusX="3" RadiusY="3" Style="{StaticResource IconLine}"/>
+                <Path Data="M3.5 17.5 8.5 12.5 13 17 15.5 14.5 20.5 19" Style="{StaticResource IconLine}"/>
+                <Ellipse Canvas.Left="13.8" Canvas.Top="7.8" Width="3.4" Height="3.4" Style="{StaticResource IconDot}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Discover" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Ellipse Canvas.Left="3.25" Canvas.Top="3.25" Width="17.5" Height="17.5" Style="{StaticResource IconFill}"/>
+                <Ellipse Canvas.Left="3.25" Canvas.Top="3.25" Width="17.5" Height="17.5" Style="{StaticResource IconLine}"/>
+                <Path Data="M15.6 8.4 13.6 13.6 8.4 15.6 10.4 10.4Z" Style="{StaticResource IconFill}"/>
+                <Path Data="M15.6 8.4 13.6 13.6 8.4 15.6 10.4 10.4Z" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.More" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Rectangle Canvas.Left="3.5" Canvas.Top="8.5" Width="17" Height="7" RadiusX="3.5" RadiusY="3.5" Style="{StaticResource IconFill}"/>
+                <Ellipse Canvas.Left="6.05" Canvas.Top="10.55" Width="2.9" Height="2.9" Style="{StaticResource IconDot}"/>
+                <Ellipse Canvas.Left="10.55" Canvas.Top="10.55" Width="2.9" Height="2.9" Style="{StaticResource IconDot}"/>
+                <Ellipse Canvas.Left="15.05" Canvas.Top="10.55" Width="2.9" Height="2.9" Style="{StaticResource IconDot}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.TopBar" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Rectangle Canvas.Left="3" Canvas.Top="4" Width="18" Height="13" RadiusX="2.5" RadiusY="2.5" Style="{StaticResource IconLine}"/>
+                <Path Data="M5.5 4h13A2.5 2.5 0 0 1 21 6.5V8.5H3V6.5A2.5 2.5 0 0 1 5.5 4Z" Style="{StaticResource IconFill}"/>
+                <Path Data="M3 8.5h18" Style="{StaticResource IconLine}"/>
+                <Path Data="M9 21h6M12 17v4" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Workspaces" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Rectangle Canvas.Left="3" Canvas.Top="4.5" Width="8" Height="15" RadiusX="2.5" RadiusY="2.5" Style="{StaticResource IconFill}"/>
+                <Rectangle Canvas.Left="3" Canvas.Top="4.5" Width="8" Height="15" RadiusX="2.5" RadiusY="2.5" Style="{StaticResource IconLine}"/>
+                <Rectangle Canvas.Left="13" Canvas.Top="4.5" Width="8" Height="6.5" RadiusX="2.5" RadiusY="2.5" Style="{StaticResource IconLine}"/>
+                <Rectangle Canvas.Left="13" Canvas.Top="13" Width="8" Height="6.5" RadiusX="2.5" RadiusY="2.5" Style="{StaticResource IconFill}"/>
+                <Rectangle Canvas.Left="13" Canvas.Top="13" Width="8" Height="6.5" RadiusX="2.5" RadiusY="2.5" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Transitions" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Path Data="M4.5 8h14M15 4.5 18.5 8 15 11.5" Style="{StaticResource IconLine}"/>
+                <Path Data="M19.5 16h-14M9 12.5 5.5 16 9 19.5" Style="{StaticResource IconLine}"/>
+                <Ellipse Canvas.Left="2.9" Canvas.Top="6.4" Width="3.2" Height="3.2" Style="{StaticResource IconDot}"/>
+                <Ellipse Canvas.Left="17.9" Canvas.Top="14.4" Width="3.2" Height="3.2" Style="{StaticResource IconDot}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Team" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Ellipse Canvas.Left="5.6" Canvas.Top="4.6" Width="6.8" Height="6.8" Style="{StaticResource IconFill}"/>
+                <Ellipse Canvas.Left="5.6" Canvas.Top="4.6" Width="6.8" Height="6.8" Style="{StaticResource IconLine}"/>
+                <Path Data="M3 19.5c.7-3.3 3.1-5.2 6-5.2s5.3 1.9 6 5.2" Style="{StaticResource IconLine}"/>
+                <Ellipse Canvas.Left="14.4" Canvas.Top="6.200000000000001" Width="5.2" Height="5.2" Style="{StaticResource IconLine}"/>
+                <Path Data="M16.8 14.3c2.3.2 3.8 1.9 4.2 4.6" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Switcher" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Path Data="M19.8 13A8 8 0 0 1 5.6 17.2M4.2 11A8 8 0 0 1 18.4 6.8" Style="{StaticResource IconLine}"/>
+                <Path Data="M18.7 3.2v3.9h-3.9M5.3 20.8v-3.9h3.9" Style="{StaticResource IconLine}"/>
+                <Ellipse Canvas.Left="9.4" Canvas.Top="9.4" Width="5.2" Height="5.2" Style="{StaticResource IconFill}"/>
+                <Ellipse Canvas.Left="9.4" Canvas.Top="9.4" Width="5.2" Height="5.2" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+
 </ResourceDictionary>

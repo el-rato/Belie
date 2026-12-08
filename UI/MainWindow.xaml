@@ -42,41 +42,41 @@
                     Background="{DynamicResource PaneBrush}" BorderBrush="{DynamicResource PaneEdgeBrush}" BorderThickness="1">
                 <StackPanel Orientation="Horizontal">
                         <Button x:Name="DashboardNavButton" AutomationProperties.Name="Home" Style="{StaticResource NavPill}" Click="ShowDashboard_Click">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Home" VerticalAlignment="Center"/></StackPanel>
+                            <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Home}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Home" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                         <Button x:Name="ProfilesNavButton" AutomationProperties.Name="Profiles" Style="{StaticResource NavPill}" Click="ShowProfiles_Click">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE771;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Profiles" VerticalAlignment="Center"/></StackPanel>
+                            <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Profiles}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Profiles" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                         <Button x:Name="CanvasNavButton" AutomationProperties.Name="Widgets" Style="{StaticResource NavPill}" Click="ShowCanvas_Click">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xECA5;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Widgets" VerticalAlignment="Center"/></StackPanel>
+                            <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Widgets}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Widgets" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                         <Button x:Name="LibraryNavButton" AutomationProperties.Name="Library" Style="{StaticResource NavPill}" Click="OpenLibrary_Click" ToolTip="Wallpaper library">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B9;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Library" VerticalAlignment="Center"/></StackPanel>
+                            <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Library}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Library" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                         <Button x:Name="DiscoverNavButton" AutomationProperties.Name="Discover" Style="{StaticResource NavPill}" Click="OpenDiscover_Click" ToolTip="Find new wallpapers online">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Discover" VerticalAlignment="Center"/></StackPanel>
+                            <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Discover}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="Discover" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                     <Grid>
                         <Button x:Name="MoreNavButton" AutomationProperties.Name="More sections" Style="{StaticResource NavPill}" Click="MoreNav_Click" ToolTip="Top bar, workspaces, transitions, team and switcher">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE712;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock x:Name="MoreNavLabel" Text="More" VerticalAlignment="Center"/><TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" Margin="8,1,0,0"/></StackPanel>
+                            <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.More}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock x:Name="MoreNavLabel" Text="More" VerticalAlignment="Center"/><TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" Margin="8,1,0,0"/></StackPanel>
                         </Button>
                         <Popup x:Name="MorePopup" PlacementTarget="{Binding ElementName=MoreNavButton}" Placement="Bottom" VerticalOffset="8" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
                             <Border Margin="8" Padding="6" CornerRadius="12" MinWidth="210" Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Effect="{StaticResource FloatElevation}">
                                 <StackPanel>
                                     <Button x:Name="TopBarNavButton" AutomationProperties.Name="Top bar" Style="{StaticResource NavigationButton}" Click="ShowTopBar_Click" Margin="0,0,0,2">
-                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE90E;" FontFamily="{StaticResource IconFont}" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="Top bar"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.TopBar}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Top bar"/></StackPanel>
                                     </Button>
                                     <Button x:Name="WorkspacesNavButton" AutomationProperties.Name="Workspaces" Style="{StaticResource NavigationButton}" Click="ShowWorkspaces_Click" Margin="0,0,0,2">
-                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7C4;" FontFamily="{StaticResource IconFont}" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="Workspaces"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Workspaces}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Workspaces"/></StackPanel>
                                     </Button>
                                     <Button x:Name="TransitionsNavButton" AutomationProperties.Name="Transitions" Style="{StaticResource NavigationButton}" Click="ShowTransitions_Click" Margin="0,0,0,2">
-                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8AB;" FontFamily="{StaticResource IconFont}" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="Transitions"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Transitions}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Transitions"/></StackPanel>
                                     </Button>
                                     <Button x:Name="TeamNavButton" AutomationProperties.Name="Team" Style="{StaticResource NavigationButton}" Click="ShowTeam_Click" Margin="0,0,0,2">
-                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE716;" FontFamily="{StaticResource IconFont}" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="Team"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Team}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Team"/></StackPanel>
                                     </Button>
                                     <Button x:Name="SwitcherNavButton" AutomationProperties.Name="Wallpaper switcher" Style="{StaticResource NavigationButton}" Click="ShowSwitcher_Click" Margin="0,0,0,2">
-                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8EE;" FontFamily="{StaticResource IconFont}" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="Switcher"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Switcher}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Switcher"/></StackPanel>
                                     </Button>
                                 </StackPanel>
                             </Border>
@@ -275,6 +275,7 @@
                         <Button x:Name="MoreProfileButton" Content="&#xE712;" FontFamily="{StaticResource IconFont}" Width="36" ToolTip="More profile actions" Click="MoreProfile_Click" Height="36" Padding="12,7" Margin="0,0,8,0" AutomationProperties.Name="More profile actions">
                             <Button.ContextMenu><ContextMenu><MenuItem Header="Duplicate profile" Click="Duplicate_Click"/><MenuItem Header="Delete profile" Click="Delete_Click"/></ContextMenu></Button.ContextMenu>
                         </Button>
+                        <Button x:Name="DiscardProfileButton" Content="Discard" Click="DiscardProfile_Click" Height="36" Margin="0,0,8,0" Padding="16,7" ToolTip="Undo the changes you have not saved"/>
                         <Button x:Name="SaveProfileButton" Content="Save" Click="Save_Click" Height="36" Margin="0,0,8,0" Padding="16,7" ToolTip="Save profile changes"/>
                         <Button x:Name="ApplyProfileButton" Content="Apply to desktop" Style="{StaticResource PrimaryButton}" Click="ApplyNow_Click" Height="36" Padding="18,7"
                                 ToolTip="Save and apply this wallpaper right now"/>
@@ -313,6 +314,7 @@
                                 <TextBlock x:Name="PreviewPositionText" Text="Desktop preview" Foreground="White" FontSize="{StaticResource TypeCaption}" VerticalAlignment="Center" Margin="10,0"/>
                                 <Button x:Name="NextPreviewButton" Content="&#xE76C;" FontFamily="{StaticResource IconFont}" Click="BrowsePreview_Click" Tag="1" Width="36" Height="36" Padding="0" Foreground="White" BorderThickness="0" ToolTip="Next wallpaper" AutomationProperties.Name="Next wallpaper" IsEnabled="False"/>
                                 <Border Width="1" Background="#506C8076" Margin="8,4"/>
+                                <Button x:Name="ComposeWidgetsButton" Content="&#xECA5;" FontFamily="{StaticResource IconFont}" Click="ComposeWallpaper_Click" Width="36" Height="36" Padding="0" Foreground="White" BorderThickness="0" ToolTip="Arrange widgets on this wallpaper" AutomationProperties.Name="Compose widgets"/>
                                 <Button x:Name="ExpandPreviewButton" Content="&#xE740;" FontFamily="{StaticResource IconFont}" Click="ExpandPreview_Click" Width="36" Height="36" Padding="0" Foreground="White" BorderThickness="0" ToolTip="Expand preview" AutomationProperties.Name="Expand wallpaper preview">
                                     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers><DataTrigger Binding="{Binding ScreenSource, ElementName=PreviewMon}" Value="{x:Null}"><Setter Property="IsEnabled" Value="False"/></DataTrigger></Style.Triggers></Style></Button.Style>
                                 </Button>
@@ -330,7 +332,6 @@
                 <TextBlock Text="Source" Style="{StaticResource FieldLabel}"/>
                 <WrapPanel Margin="0,4,0,12">
                     <Button x:Name="AddFromLibraryButton" Content="Library" Click="OpenLibrary_Click" Margin="0,0,8,8" ToolTip="Add from library" AutomationProperties.Name="Add from library"/>
-                    <Button Content="Widgets" Click="ComposeWallpaper_Click" Margin="0,0,8,8" ToolTip="Arrange widgets for the wallpaper in this preview" AutomationProperties.Name="Compose widgets"/>
                     <Button Content="Folder" Click="Browse_Click" Margin="0,0,8,8" ToolTip="Choose folder" AutomationProperties.Name="Choose folder"/>
                     <Button Content="Image" Click="PickImage_Click" Margin="0,0,8,8" ToolTip="Choose image" AutomationProperties.Name="Choose image"/>
                     <Button Content="Video" Click="PickVideo_Click" Margin="0,0,0,8" ToolTip="Choose video" AutomationProperties.Name="Choose video"/>
@@ -348,7 +349,7 @@
                     <ScrollViewer.Style><Style TargetType="ScrollViewer">
                         <Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=ProfileWallpaperList}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
                     </Style></ScrollViewer.Style>
-                    <local:WallpaperThumbnailList x:Name="ProfileWallpaperList" OrderChanged="WallpaperOrder_Changed" Cursor="Hand" ToolTip="Drag wallpapers to change their order" AutomationProperties.Name="Wallpapers in this profile">
+                    <local:WallpaperThumbnailList x:Name="ProfileWallpaperList" OrderChanged="WallpaperOrder_Changed" Cursor="Hand" ToolTip="Drag to change the order, or drag out of the row to remove" AutomationProperties.Name="Wallpapers in this profile">
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate><DataTemplate>
                             <Border Padding="3" Margin="0,0,8,8" CornerRadius="5" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
@@ -463,6 +464,19 @@
                 </TabControl>
             </StackPanel>
             </ScrollViewer>
+            <!-- Appears only while a wallpaper card is dragged out of its row. -->
+            <Border x:Name="WallpaperBin" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,28"
+                    Padding="22,14" CornerRadius="22" BorderThickness="1" AllowDrop="True" Visibility="Collapsed" Opacity="0"
+                    Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource BorderBrush}" RenderTransformOrigin="0.5,0.5"
+                    DragEnter="WallpaperBin_DragOver" DragOver="WallpaperBin_DragOver" DragLeave="WallpaperBin_DragLeave" Drop="WallpaperBin_Drop"
+                    AutomationProperties.Name="Remove wallpaper from this profile">
+                <Border.RenderTransform><ScaleTransform x:Name="WallpaperBinScale" ScaleX="0.9" ScaleY="0.9"/></Border.RenderTransform>
+                <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Opacity="0.35"/></Border.Effect>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="WallpaperBinIcon" Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="20" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <TextBlock x:Name="WallpaperBinText" Text="Drop here to remove it from this profile" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
         </Grid>
 
         <ContentControl x:Name="LibraryPane" Visibility="Collapsed"

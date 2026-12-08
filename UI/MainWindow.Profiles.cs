@@ -67,7 +67,7 @@ internal partial class MainWindow
     private void UpdateDraftState()
     {
         if (_loadingDraft) return;
-        SaveProfileButton.IsEnabled = IsDraftDirty;
+        SaveProfileButton.IsEnabled = DiscardProfileButton.IsEnabled = IsDraftDirty;
         ApplyProfileButton.IsEnabled = MoreProfileButton.IsEnabled = _selected != null;
         ShortcutButton.IsEnabled = _profileShortcuts != null && _selected != null;
         ApplyProfileButton.Content = IsDraftDirty ? "Save & apply" : "Apply to desktop";
@@ -84,6 +84,12 @@ internal partial class MainWindow
         var id = _selectedId!.Value;
         return DraftGuard.Confirm(this, $"profile '{_selected!.Name}'", SaveDraft,
             () => SelectProfile(id, true), ChooseDraftAction);
+    }
+    private void DiscardProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedId is not Guid id || !IsDraftDirty) return;
+        SelectProfile(id, true);
+        ProfileMessage.Text = "Changes discarded";
     }
     private bool SaveDraft()
     {

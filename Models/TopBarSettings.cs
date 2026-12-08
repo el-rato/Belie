@@ -10,6 +10,8 @@ internal enum WorkspaceShortcutModifier { None, Alt, CtrlAlt }
 internal enum WorkspaceMotion { Horizontal, Vertical, Fade }
 internal enum BarMediaStyle { Text, Cover, Controls, CoverOnly }
 internal enum BarMediaClick { Player, PlayPause }
+/// <summary>A pill that floats in the bar, or a notch joined to the screen edge.</summary>
+internal enum IslandShape { Island, Notch }
 internal enum BarModuleKind
 {
     Workspaces, Title, Clock, Date, Media, Visualizer, Cpu, Memory, Disk, Network, Volume, Battery, Uptime, Weather, Text, Launcher,
@@ -143,12 +145,35 @@ internal sealed class TopBarSettings
     public bool IslandOnHover { get; set; } = true;
     public bool IslandOnVolume { get; set; } = true;
     public bool IslandOnWorkspace { get; set; }
+    /// <summary>Previous, play or pause and next, with how far along the song is, while the island shows the music.</summary>
+    public bool IslandMusicControls { get; set; } = true;
+    public bool IslandOnBattery { get; set; } = true;
+    public bool IslandOnLockKeys { get; set; } = true;
+    public bool IslandOnWallpaper { get; set; } = true;
+    /// <summary>New Windows notifications, such as messages, grow the island.</summary>
+    public bool IslandOnNotifications { get; set; } = true;
+    /// <summary>Shows what a notification says, not only who it is from.</summary>
+    public bool IslandNotificationText { get; set; } = true;
+    /// <summary>Apps whose notifications stay off the island.</summary>
+    public List<string> IslandIgnoredApps { get; set; } = new();
     public double IslandSeconds { get; set; } = 4;
     public double IslandWidth { get; set; } = 380;
     /// <summary>How tall the grown island is, in bar heights.</summary>
     public double IslandGrowth { get; set; } = 1.6;
     public bool IslandShowsClock { get; set; } = true;
     public bool IslandShowsMusic { get; set; } = true;
+    /// <summary>How the island looks. Empty colors and zero sizes follow the bar; a stylesheet rule for #island has the last word.</summary>
+    public IslandShape IslandShape { get; set; }
+    public string IslandBackground { get; set; } = "";
+    public string IslandTextColor { get; set; } = "";
+    /// <summary>The clock when colors follow the wallpaper, the visualizer, icons and meters.</summary>
+    public string IslandAccentColor { get; set; } = "";
+    /// <summary>How round its ends are, from square (0) to a full pill (100).</summary>
+    public double IslandRoundness { get; set; } = 100;
+    /// <summary>Its height while small; zero fits the bar.</summary>
+    public double IslandHeight { get; set; }
+    public string IslandFont { get; set; } = "";
+    public bool IslandBold { get; set; }
     public string WeatherPlace { get; set; } = "";
     public bool WeatherFahrenheit { get; set; }
 
@@ -210,6 +235,10 @@ internal sealed class TopBarSettings
         IslandSeconds = Clamp(IslandSeconds, 1, 30, 4);
         IslandWidth = Clamp(IslandWidth, 160, 900, 380);
         IslandGrowth = Clamp(IslandGrowth, 1, 4, 1.6);
+        IslandRoundness = Clamp(IslandRoundness, 0, 100, 100);
+        IslandHeight = IslandHeight <= 0 || !double.IsFinite(IslandHeight) ? 0 : Math.Clamp(IslandHeight, 12, 64);
+        if (!Enum.IsDefined(IslandShape)) IslandShape = IslandShape.Island;
+        IslandBackground ??= ""; IslandTextColor ??= ""; IslandAccentColor ??= ""; IslandFont ??= "";
         WorkspaceDot = Clamp(WorkspaceDot, 2, 32, 7);
         WorkspaceDotOpen = Clamp(WorkspaceDotOpen, 2, 96, 18);
         WorkspaceSpacing = Clamp(WorkspaceSpacing, 0, 48, 10);
@@ -229,6 +258,7 @@ internal sealed class TopBarSettings
         if (!Enum.IsDefined(Shortcuts)) Shortcuts = WorkspaceShortcutModifier.Alt;
         BackgroundColor ??= "#111613"; TextColor ??= "#F3F5EC"; AccentColor ??= "#DDF79D"; BorderColor ??= "#364239";
         ClockFormat ??= ""; DateFormat ??= ""; WeatherPlace ??= "";
+        IslandIgnoredApps = (IslandIgnoredApps ?? new()).Where(app => !string.IsNullOrWhiteSpace(app)).Select(app => app.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         WorkspaceNames = (WorkspaceNames ?? new()).Take(MaxWorkspaces).Select(name => name ?? "").ToList();
         PinnedApps = Apps(PinnedApps);
         AppWorkspaces = (AppWorkspaces ?? new()).Select(item => (Name: ProcessName(item.Key ?? ""), Index: item.Value))
