@@ -148,6 +148,16 @@ internal partial class LibraryWindow
         // The key was removed while NSFW results were on: fall back to safe results.
         if (!WallhavenClient.IsValidApiKey(_marketClient.ApiKey) && WallhavenClient.IncludesNsfw(_marketPurity))
             MarketPurity.SelectedIndex = 0;
+        ShowPurityChoices();
+    }
+
+    /// <summary>Wallhaven gives NSFW results only with a key, so those choices are offered only once one is saved.</summary>
+    private void ShowPurityChoices()
+    {
+        var hasKey = WallhavenClient.IsValidApiKey(_marketClient.ApiKey);
+        foreach (var item in MarketPurity.Items.OfType<ComboBoxItem>())
+            item.Visibility = hasKey || item.Tag is not string purity || !WallhavenClient.IncludesNsfw(purity) ? Visibility.Visible : Visibility.Collapsed;
+        MarketPurity.ToolTip = hasKey ? "Content rating" : "Content rating. Add your Wallhaven API key (the key button) for NSFW results.";
     }
 
     /// <summary>Test hook that replaces the key dialog.</summary>
@@ -355,7 +365,7 @@ internal partial class LibraryWindow
             MarketTags.ItemsSource = details.Tags;
             MarketTagStatus.Text = details.Tags.Count == 0 ? "No tags supplied by Wallhaven." : "";
             MarketUploaderText.Text = details.Uploader.Length > 0 ? "Uploaded by " + details.Uploader : "";
-            MarketDownloadButton.IsEnabled = !_marketLoading;
+            MarketDownloadButton.IsEnabled = !_marketLoading && _marketDownloadedAsset == null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -369,9 +379,10 @@ internal partial class LibraryWindow
     {
         MarketTagsPopup.IsOpen = false;
         _marketSelected = entry?.Wallpaper;
-        _marketDownloadedAsset = null;
-        MarketUseButton.Visibility = Visibility.Collapsed;
-        MarketDownloadButton.Content = "Download to library";
+        // One downloaded before, now or in an earlier visit, is already in the library and is not offered again.
+        _marketDownloadedAsset = entry == null ? null : DownloadedAsset(entry.Wallpaper);
+        MarketUseButton.Visibility = _marketDownloadedAsset != null ? Visibility.Visible : Visibility.Collapsed;
+        MarketDownloadButton.Content = _marketDownloadedAsset != null ? "Downloaded ✓" : "Download to library";
         MarketDownloadButton.IsEnabled = false;
         MarketTags.ItemsSource = null;
         MarketTagStatus.Text = "Loading website tags…";
@@ -396,6 +407,12 @@ internal partial class LibraryWindow
                     viewer.ScrollToVerticalOffset(viewer.VerticalOffset + card.TranslatePoint(new System.Windows.Point(), viewer).Y);
             }));
     }
+
+    /// <summary>The library's copy of a website wallpaper, if it was downloaded and the file is still there.</summary>
+    private WallpaperAsset? DownloadedAsset(WallhavenWallpaper wallpaper)
+        => WallhavenClient.DownloadPath(wallpaper, _marketDownloadFolder) is { } path
+            ? _assets.FirstOrDefault(asset => asset.FilePath.Equals(path, StringComparison.OrdinalIgnoreCase) && File.Exists(asset.FilePath))
+            : null;
 
     private async Task LoadFocusedMarketPreviewAsync(MarketEntry entry, CancellationToken token)
     {

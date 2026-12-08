@@ -184,7 +184,8 @@ internal partial class MainWindow
 
     /// <summary>
     /// Fits the top bar to the window. When it runs out of room it lets go of extras one step at a time:
-    /// the key hint and brand name, then the profile name, then the page names (icons stay, names move to tooltips).
+    /// the key hint and brand name, then the profile name, then some padding, then the page names one at a time
+    /// from the right (icons stay, names move to tooltips), so the bar never sits half empty.
     /// </summary>
     private void UpdateShellLayout()
     {
@@ -198,7 +199,7 @@ internal partial class MainWindow
         var available = TopBar.ActualWidth;
         if (available <= 0) return;
         var level = 0;
-        for (; level < 3; level++)
+        for (; level < MostCompact; level++)
         {
             ApplyShellLevel(level);
             if (TopBarWidth() <= available) break;
@@ -208,6 +209,10 @@ internal partial class MainWindow
 
     private double TopBarWidth()
     {
+        // A pill's name sits deep inside its button, and a measure kept from before would not see it go.
+        foreach (var pill in PagePills)
+            for (DependencyObject? node = pill.Content as DependencyObject; node != null && node != TopBar; node = System.Windows.Media.VisualTreeHelper.GetParent(node))
+                (node as UIElement)?.InvalidateMeasure();
         var total = 0d;
         foreach (UIElement part in TopBar.Children)
         {
@@ -219,17 +224,26 @@ internal partial class MainWindow
         return total + 8; // A little air so pills never touch.
     }
 
+    /// <summary>Page pills in the order their names are let go of: the least used first.</summary>
+    private System.Windows.Controls.Button[] PagePills => new[] { MoreNavButton, DiscoverNavButton, LibraryNavButton, CanvasNavButton, ProfilesNavButton, DashboardNavButton };
+    private const int Tightened = 3;
+    private int MostCompact => Tightened + PagePills.Length;
+
     private void ApplyShellLevel(int level)
     {
         SearchPillKeys.Visibility = BrandName.Visibility = level >= 1 ? Visibility.Collapsed : Visibility.Visible;
         ActivePillName.Visibility = level >= 2 ? Visibility.Collapsed : Visibility.Visible;
-        var iconsOnly = level >= 3;
-        foreach (var button in new[] { DashboardNavButton, ProfilesNavButton, CanvasNavButton, LibraryNavButton, DiscoverNavButton, MoreNavButton })
+        var tight = level >= Tightened;
+        var pills = PagePills;
+        for (var i = 0; i < pills.Length; i++)
         {
+            var button = pills[i];
             button.ToolTip ??= System.Windows.Automation.AutomationProperties.GetName(button);
+            button.Padding = tight ? new Thickness(10, 6, 10, 6) : new Thickness(13, 6, 13, 6);
             if (button.Content is not System.Windows.Controls.StackPanel content) continue;
-            content.Children[1].Visibility = iconsOnly ? Visibility.Collapsed : Visibility.Visible;
-            ((FrameworkElement)content.Children[0]).Margin = iconsOnly ? new Thickness(0) : new Thickness(0, 0, 8, 0);
+            var iconOnly = level - Tightened > i;
+            content.Children[1].Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
+            ((FrameworkElement)content.Children[0]).Margin = iconOnly ? new Thickness(0) : new Thickness(0, 0, tight ? 6 : 8, 0);
         }
     }
 

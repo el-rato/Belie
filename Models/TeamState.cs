@@ -16,6 +16,8 @@ public sealed class TeamState
     /// <summary>The GitHub account to count. Empty is whoever is signed in to the GitHub CLI.</summary>
     public string GitHubUser { get; set; } = "";
     public DateTime? CountedAt { get; set; }
+    /// <summary>The Monday of the week the levels count from; every new week they start over.</summary>
+    public DateOnly? Week { get; set; }
     /// <summary>Where the creature pack comes from. Empty is Belie's own.</summary>
     public string PackUrl { get; set; } = "";
 }

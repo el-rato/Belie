@@ -30,6 +30,18 @@ public sealed class WallpaperThumbnailList : ItemsControl
 
     public WallpaperThumbnailList() { AllowDrop = true; ItemsSource = _wallpapers; }
 
+    /// <summary>
+    /// The wallpaper being dragged once it leaves the row, so a place to drop it can appear; null when it comes
+    /// back or the drag ends.
+    /// </summary>
+    internal event Action<string?>? DraggedOut;
+    private string? _dragging;
+    private bool _out;
+
+    /// <summary>The wallpaper this row is dragging, read from the drag's data.</summary>
+    internal string? DraggedPath(System.Windows.IDataObject data) =>
+        data.GetDataPresent(DragFormat, false) && data.GetData(DragFormat, false) is DraggedWallpaper drag && ReferenceEquals(drag.Owner, this) ? drag.Path : null;
+
     internal void SetWallpapers(IReadOnlyList<string> paths)
     {
         var keep = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -57,16 +69,39 @@ public sealed class WallpaperThumbnailList : ItemsControl
     {
         base.OnMouseMove(e);
         if (e.LeftButton != MouseButtonState.Pressed) { _dragPath = null; return; }
-        if (_dragPath == null || Items.Count < 2) return;
+        if (_dragPath == null) return;
         var delta = e.GetPosition(this) - _start;
         if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         var path = _dragPath;
         _dragPath = null;
+        _dragging = path; _out = false;
         try { System.Windows.DragDrop.DoDragDrop(this, CreateDragData(path), DragDropEffects.Move); }
-        finally { ClearMarker(); }
+        finally
+        {
+            ClearMarker();
+            _dragging = null;
+            if (_out) { _out = false; DraggedOut?.Invoke(null); }
+        }
         e.Handled = true;
     }
+
+    /// <summary>The mouse is not reported while dragging, so the row asks where the pointer is.</summary>
+    protected override void OnQueryContinueDrag(System.Windows.QueryContinueDragEventArgs e)
+    {
+        base.OnQueryContinueDrag(e);
+        if (_dragging == null || !GetCursorPos(out var cursor) || PresentationSource.FromVisual(this) == null) return;
+        var point = PointFromScreen(new Point(cursor.X, cursor.Y));
+        var bounds = new Rect(RenderSize); bounds.Inflate(12, 12);
+        var outside = !bounds.Contains(point);
+        if (outside == _out) return;
+        _out = outside;
+        DraggedOut?.Invoke(outside ? _dragging : null);
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct CursorPoint { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetCursorPos(out CursorPoint point);
 
     private DraggedWallpaper? ReadDrag(DragEventArgs e) =>
         e.Data.GetDataPresent(DragFormat, false) && e.Data.GetData(DragFormat, false) is DraggedWallpaper drag &&

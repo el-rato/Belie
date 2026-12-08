@@ -78,6 +78,7 @@ internal partial class LibraryWindow : Window
         _marketDownloadFolder = marketplaceDownloadFolder ?? Path.Combine(AppPaths.BaseDir, "wallpapers", "wallhaven");
         InitializeComponent();
         InitializeMarketplace();
+        ShowPurityChoices();
         LibraryRoot.SizeChanged += (_, _) => UpdateDetailsLayout();
         UiAppearance.Attach(this);
         Closed += (_, _) =>

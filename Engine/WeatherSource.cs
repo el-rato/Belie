@@ -14,7 +14,10 @@ internal sealed record WeatherReport(string Place, double Temperature, double Fe
     public string WindText => $"{Math.Round(Wind)} {(Fahrenheit ? "mph" : "km/h")}";
 }
 
-/// <summary>Current weather from open-meteo.com. Only the place the user typed is sent, and only when a weather widget is shown.</summary>
+/// <summary>
+/// Current weather from open-meteo.com, only while weather is shown. What is sent is the place the user typed or,
+/// with no place and only if they allowed it, their rounded position.
+/// </summary>
 internal static class WeatherSource
 {
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(30), RetryAfter = TimeSpan.FromMinutes(2);
@@ -29,12 +32,14 @@ internal static class WeatherSource
         public bool Failed;
     }
 
-    /// <summary>Null when the place is unknown or there is no connection. The last report is kept while offline.</summary>
+    /// <summary>Null when the place is unknown or there is no connection. The last report is kept while offline.
+    /// An empty place means where you are, when that is allowed.</summary>
     public static async Task<WeatherReport?> GetAsync(string place, bool fahrenheit)
     {
         place = place.Trim();
-        if (place.Length == 0) return null;
-        var entry = Cache.GetOrAdd((place.ToLowerInvariant(), fahrenheit), _ => new Entry());
+        Spot? here = null;
+        if (place.Length == 0 && (here = await WeatherLocation.HereAsync().ConfigureAwait(false)) == null) return null;
+        var entry = Cache.GetOrAdd((here == null ? place.ToLowerInvariant() : "@" + here.Query, fahrenheit), _ => new Entry());
         await entry.Gate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -42,16 +47,19 @@ internal static class WeatherSource
             entry.Asked = DateTime.UtcNow;
             try
             {
-                using var found = await Read("https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=" + Uri.EscapeDataString(place)).ConfigureAwait(false);
-                if (!found.RootElement.TryGetProperty("results", out var results) || results.GetArrayLength() == 0)
-                { entry.Failed = true; entry.Report = null; return null; }
-                var match = results[0];
-                string Number(string name) => match.GetProperty(name).GetDouble().ToString("0.####", CultureInfo.InvariantCulture);
-                using var forecast = await Read($"https://api.open-meteo.com/v1/forecast?latitude={Number("latitude")}&longitude={Number("longitude")}"
+                if (here == null)
+                {
+                    using var found = await Read("https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=" + Uri.EscapeDataString(place)).ConfigureAwait(false);
+                    if (!found.RootElement.TryGetProperty("results", out var results) || results.GetArrayLength() == 0)
+                    { entry.Failed = true; entry.Report = null; return null; }
+                    var match = results[0];
+                    here = new Spot(match.GetProperty("latitude").GetDouble(), match.GetProperty("longitude").GetDouble(), match.GetProperty("name").GetString() ?? place);
+                }
+                using var forecast = await Read($"https://api.open-meteo.com/v1/forecast?{here.Query}"
                     + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m"
                     + "&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5&timezone=auto"
                     + (fahrenheit ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "")).ConfigureAwait(false);
-                entry.Report = Parse(match.GetProperty("name").GetString() ?? place, forecast.RootElement, fahrenheit);
+                entry.Report = Parse(here.Name.Length > 0 ? here.Name : "Your location", forecast.RootElement, fahrenheit);
                 entry.Failed = false;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

@@ -352,6 +352,30 @@ internal sealed partial class DesktopCanvasView : UserControl
     private readonly Dictionary<Guid, (DesktopWidgetWindow Renderer, Border Item, FrameworkElement Content)> _canvasPreviews = new();
     private bool _overviewHadDraft;
 
+    private Window? _host;
+
+    /// <summary>
+    /// The previews are drawn by widget windows that are never shown, and every window stays in the app's list
+    /// until it is closed. This view can build them and then go without ever unloading, as when its window is
+    /// closed while hidden or before it finished loading, so they are closed with the window here; left open,
+    /// they would keep it alive. Called wherever one is made.
+    /// </summary>
+    private void WatchHost()
+    {
+        var host = Window.GetWindow(this);
+        if (host == _host) return;
+        if (_host != null) _host.Closed -= HostClosed;
+        _host = host;
+        if (_host != null) _host.Closed += HostClosed;
+    }
+
+    private void HostClosed(object? sender, EventArgs e)
+    {
+        _timer.Stop();
+        ClearCanvasPreviews();
+        _preview.Child = null; _previewWindow?.Close(); _previewWindow = null;
+    }
+
     private void ClearCanvasPreviews()
     {
         _desktopOverview.Children.Clear();
@@ -363,6 +387,8 @@ internal sealed partial class DesktopCanvasView : UserControl
 
     private void RefreshOverview(DesktopCanvasDocument document, DesktopWidget? draft = null)
     {
+        // Work queued before the window closed can arrive after it; previews made then would never be closed.
+        if (PresentationSource.FromVisual(this) == null) return;
         var active = CanvasProfile;
         // Every widget of the profile, each at its spot on the wallpaper being arranged.
         var widgets = document.Composition(active).Where(widget => widget.Enabled && !widget.IsHiddenOn(active, CanvasPath)).Select(widget => widget.PlacedOn(CanvasPath)).ToList();
@@ -406,6 +432,7 @@ internal sealed partial class DesktopCanvasView : UserControl
             // Retain the visual tree so typing or dragging updates one widget rather than recreating the whole scene.
             if (!_canvasPreviews.TryGetValue(widget.Id, out var preview))
             {
+                WatchHost();
                 var renderer = new DesktopWidgetWindow(widget, _store);
                 var content = (FrameworkElement)renderer.Content; renderer.Content = null;
                 var item = new Border { Child = new Viewbox { Child = content, Stretch = Stretch.Fill }, Cursor = System.Windows.Input.Cursors.Hand };

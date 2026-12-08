@@ -39,6 +39,33 @@ public class CreatureTeamTests
     }
 
     [Fact]
+    public void LevelsStartOverEachWeek()
+    {
+        var monday = new DateOnly(2026, 11, 30);
+        Assert.Equal(monday, TeamProgress.WeekStart(new DateOnly(2026, 12, 6))); // Sunday
+        Assert.Equal(monday, TeamProgress.WeekStart(monday));
+        Assert.Equal(7, TeamProgress.DaysToNewWeek(monday));
+        Assert.Equal(1, TeamProgress.DaysToNewWeek(new DateOnly(2026, 12, 6)));
+        var days = new Dictionary<DateOnly, int> { [monday.AddDays(-1)] = 9, [monday] = 2, [monday.AddDays(2)] = 3 };
+        Assert.Equal(5, TeamProgress.ThisWeek(days, monday.AddDays(2)));
+
+        // The first count of a week gives only that week's contributions, not the whole year's.
+        var state = new TeamState { Members = { new TeamMember { Id = "a" }, new TeamMember { Id = "b", Xp = 900 } } };
+        TeamProgress.Gain(state, 300, 0, 5, monday.AddDays(2));
+        Assert.Equal(5 * 1.5 / 2, state.Members[0].Xp, 6);
+        Assert.Equal(5 * 1.5 / 2, state.Members[1].Xp, 6);
+        Assert.Equal(300, state.LastTotal);
+        // Later that week it keeps growing.
+        TeamProgress.Gain(state, 304, 0, 9, monday.AddDays(4));
+        Assert.Equal(9 * 1.5 / 2, state.Members[0].Xp, 6);
+        // Next Monday everyone is back to level 1, and grows from that day's contributions.
+        TeamProgress.Gain(state, 305, 0, 1, monday.AddDays(7));
+        Assert.Equal(1 * 1.5 / 2, state.Members[0].Xp, 6);
+        Assert.Equal(1, TeamProgress.Level(state.Members[1].Xp));
+        Assert.Equal(monday.AddDays(7), state.Week);
+    }
+
+    [Fact]
     public void PackListRefusesUnsafeNames()
     {
         var creatures = CreaturePack.Parse("""

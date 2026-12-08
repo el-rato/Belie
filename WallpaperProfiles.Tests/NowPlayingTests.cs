@@ -39,6 +39,10 @@ public sealed class NowPlayingTests
         Assert.Equal(1, WindowsNowPlayingSource.ChooseMusicSession(new[] { browser, paused }));
         Assert.Null(WindowsNowPlayingSource.ChooseMusicSession(new[] { browser }));
         Assert.Null(WindowsNowPlayingSource.ChooseMusicSession(Array.Empty<MusicSessionChoice>()));
+        // Two players at once: the one already shown stays, whichever Windows calls current.
+        var other = new MusicSessionChoice("AppleMusic.exe", MediaPlaybackType.Music, MediaPlaybackType.Music, true, true);
+        Assert.Equal(1, WindowsNowPlayingSource.ChooseMusicSession(new[] { other, song with { Previous = true } }));
+        Assert.Equal(0, WindowsNowPlayingSource.ChooseMusicSession(new[] { other, song }));
         Assert.False(WindowsNowPlayingSource.IsMusic(song with { Genres = new[] { "Podcasts" } }));
         Assert.False(WindowsNowPlayingSource.IsMusic(song with { Genres = new[] { "Audiobook" } }));
     }

@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -149,6 +151,24 @@ public sealed partial class LibraryWindowTests
         Assert.True(bar.SaveNow());
         Assert.Equal(new[] { BarModuleKind.Workspaces, BarModuleKind.Weather, BarModuleKind.Title, BarModuleKind.Text }, store.Load().Left!.Select(module => module.Kind));
         Assert.Equal(new[] { BarModuleKind.Text, BarModuleKind.Clock }, store.Load().Center!.Select(module => module.Kind));
+        // Dragging drops a module at any place in any part: here the weather goes to the right, then back to the front of the left.
+        var weather = bar.Modules(0).Single(module => module.Kind == BarModuleKind.Weather);
+        bar.MoveTo(weather, 2, 0);
+        Assert.Equal(BarModuleKind.Weather, bar.Modules(2)[0].Kind);
+        bar.MoveTo(weather, 0, 0);
+        bar.MoveTo(bar.Modules(0)[0], 0, 2); // Later in the same part counts from where it was taken out.
+        Assert.Equal(new[] { BarModuleKind.Workspaces, BarModuleKind.Weather, BarModuleKind.Title, BarModuleKind.Text }, bar.Modules(0).Select(module => module.Kind));
+        // Dropping a module on the bin takes it off the bar.
+        var bin = Find<Border>(bar, "TopBarModuleBin");
+        var dropped = bar.Modules(0).Last();
+        var drop = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs), BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object[] { new DataObject("BelieBarModule", dropped), DragDropKeyStates.None, DragDropEffects.Move, bin, new System.Windows.Point(4, 4) }, CultureInfo.InvariantCulture)!;
+        drop.RoutedEvent = UIElement.DropEvent;
+        bin.RaiseEvent(drop);
+        Assert.DoesNotContain(dropped, bar.Modules(0));
+        bar.AddModule(BarModuleKind.Text, 0);
+        Assert.Equal("wallhaven zpvqyj", BarIsland.WallpaperName(@"C:\Pictures\wallhaven-zpvqyj_1920x1080.png"));
+        Assert.Equal("mountain dusk", BarIsland.WallpaperName(@"C:\Pictures\mountain_dusk.jpg"));
         Find<Button>(bar, "TopBarSetEssentials").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         Assert.True(bar.SaveNow());
         Assert.Equal(new[] { BarModuleKind.Volume, BarModuleKind.Battery }, store.Load().Right!.Select(module => module.Kind));

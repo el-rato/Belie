@@ -595,18 +595,23 @@ internal sealed class TopBarWindow : Window
     private void DressModule(View view, bool hovered)
     {
         var element = hovered ? view.Element with { Classes = view.Element.Classes + " hover" } : view.Element;
-        var look = Look(view.Module.Style, element);
+        var island = view.Content as BarIsland;
+        // The island's own settings come first, so its style and the stylesheet still have the last word.
+        var look = Look(island != null ? BarIsland.Declarations(_settings).Concat(view.Module.Style) : view.Module.Style, element);
         var pills = _settings.Style == TopBarStyle.Pills && view.Module.Kind is not (BarModuleKind.Island or BarModuleKind.Separator);
-        Frame(view.Frame, pills || look.Shape is BarShape.Island, _border);
+        // The island draws its own shape.
+        Frame(view.Frame, island == null && (pills || look.Shape is BarShape.Island), _border);
         var side = !pills ? 0 : view.Module.Kind == BarModuleKind.Workspaces ? 6 : 12;
         view.Frame.Padding = new Thickness(side, 0, side, 0);
         view.Frame.Margin = new Thickness(0);
-        if (view.Content is BarIsland island)
+        if (island != null)
         {
-            island.Apply(_settings, look, _fill, Foreground, _accent, Math.Max(10, _settings.Height - _bar.Padding.Top - _bar.Padding.Bottom), IsPreview);
+            island.Apply(_settings, look, _fill, Foreground, _accent, Math.Max(10, _settings.Height - _bar.Padding.Top - _bar.Padding.Bottom), IsPreview, _bar);
             return;
         }
         Dress(view.Frame, look);
+        // The leader's level stands out in the accent, as it does in the team panel.
+        if (view.Module.Kind == BarModuleKind.Team && view.Text != null) view.Text.Foreground = look.Color ?? _accent;
         if (view.Icon == null) return;
         view.Icon.Foreground = look.IconColor ?? look.Color ?? _accent;
         view.Icon.FontSize = look.Size ?? FontSize;
@@ -702,8 +707,11 @@ internal sealed class TopBarWindow : Window
                 break;
             case BarModuleKind.Island:
                 var island = new BarIsland();
+                island.Command += command => MediaCommand?.Invoke(command);
                 island.MouseLeftButtonUp += (_, _) =>
                 {
+                    // A click puts a notification away.
+                    if (island.Face == IslandFace.Notification) { island.Dismiss(); return; }
                     if (_playing is { HasSession: true } && _settings.IslandShowsMusic) OpenPlayer(island.Frame);
                     else OpenCalendar(island.Frame);
                 };
@@ -1181,12 +1189,21 @@ internal sealed class TopBarWindow : Window
         UpdateSections();
     }
 
+    /// <summary>The wallpaper on the screen now, for the island to show when it changes.</summary>
+    public void UpdateWallpaper(string path) { foreach (var view in Of(BarModuleKind.Island)) ((BarIsland)view.Content).UpdateWallpaper(path); }
+
+    public void Notify(IslandNotice notice) { foreach (var view in Of(BarModuleKind.Island)) ((BarIsland)view.Content).Notify(notice); }
+
     public void UpdateSystem(SystemSnapshot reading) { _reading = reading; ShowSystem(); }
 
     private void ShowSystem()
     {
         if (_reading is not { } reading) return;
-        foreach (var view in Of(BarModuleKind.Island)) ((BarIsland)view.Content).UpdateVolume(reading.Volume, reading.Muted);
+        foreach (var view in Of(BarModuleKind.Island))
+        {
+            ((BarIsland)view.Content).UpdateVolume(reading.Volume, reading.Muted);
+            ((BarIsland)view.Content).UpdateBattery(reading.Battery, reading.Charging);
+        }
         Set(BarModuleKind.Cpu, true, $"{reading.Cpu}%", "CPU");
         Set(BarModuleKind.Memory, true, $"{reading.Memory}%", "RAM");
         Set(BarModuleKind.Disk, true, $"{reading.Disk}%", "Disk");

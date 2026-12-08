@@ -117,8 +117,10 @@ internal sealed class NowPlayingView : System.Windows.Controls.UserControl
         _disc.RenderTransform = _spin; _art.RenderTransform = _spin;
         var root = new Grid(); root.Children.Add(_backdrop); root.Children.Add(_shade); root.Children.Add(_scroll);
         Content = root;
-        _timer.Tick += async (_, _) => await RefreshAsync();
-        Loaded += async (_, _) => { Start(); await RefreshAsync(); };
+        // A view in a window that is hidden, such as one closed to the tray, waits until it is shown. Its Loaded can
+        // come after it was hidden, and a timer started then would keep it, and the window, alive for good.
+        _timer.Tick += async (_, _) => { if (Hidden) { Stop(); return; } await RefreshAsync(); };
+        Loaded += async (_, _) => { if (Hidden) return; Start(); await RefreshAsync(); };
         Unloaded += (_, _) => Stop();
         IsVisibleChanged += (_, _) => { if (!IsVisible) Stop(); else if (IsLoaded) { Start(); _ = RefreshAsync(); } };
         SizeChanged += (_, _) => ArrangePlayer();
@@ -328,6 +330,8 @@ internal sealed class NowPlayingView : System.Windows.Controls.UserControl
             InfoWidgetView.DrawArc(drawing, new System.Windows.Media.Pen(Color, 5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, center, radius, Amount);
         }
     }
+
+    private bool Hidden => !IsVisible && PresentationSource.FromVisual(this) != null;
 
     private void Start()
     {

@@ -31,7 +31,7 @@ internal sealed class TeamPage : System.Windows.Controls.UserControl
         (_barFile, _startBar) = (barFile, startBar);
         var heading = new TextBlock { Text = "Team" };
         heading.SetResourceReference(StyleProperty, "WorkspaceHeading");
-        var about = new TextBlock { Text = "Creatures that level up with your GitHub contributions. They live on the top bar: click the Team module to see them.", TextWrapping = TextWrapping.Wrap };
+        var about = new TextBlock { Text = "Creatures that level up with your GitHub contributions. Every Monday they start again at level 1, and the week's contributions raise them. They live on the top bar: click the Team module to see them.", TextWrapping = TextWrapping.Wrap };
         about.SetResourceReference(StyleProperty, "WorkspaceCaption");
         _status.SetResourceReference(StyleProperty, "HintText");
         AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
@@ -116,7 +116,7 @@ internal sealed class TeamPage : System.Windows.Controls.UserControl
             if (!string.Equals(login, state.GitHubUser, StringComparison.OrdinalIgnoreCase))
                 TeamService.Update(saved =>
                 {
-                    saved.GitHubUser = login; saved.Login = login; saved.LastTotal = -1; saved.Streak = 0; saved.CountedAt = null;
+                    saved.GitHubUser = login; saved.Login = login; saved.LastTotal = -1; saved.Streak = 0; saved.CountedAt = null; saved.Week = null;
                     foreach (var member in saved.Members) member.Xp = 0;
                 });
             _status.Text = "Counting contributions…";

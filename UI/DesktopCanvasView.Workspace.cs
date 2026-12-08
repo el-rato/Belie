@@ -186,7 +186,7 @@ internal sealed partial class DesktopCanvasView
         _contentPage.Children.Add(_systemFields);
         Field(_weatherFields, "Design", _weatherSkin);
         _fahrenheit.Margin = new Thickness(0, 10, 0, 0); _weatherFields.Children.Add(_fahrenheit);
-        _weatherFields.Children.Add(new TextBlock { Text = "Belie sends the place name to open-meteo.com to look up its weather. Leave it empty to send nothing.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), FontSize = 12 });
+        _weatherFields.Children.Add(new TextBlock { Text = "Belie sends the place name to open-meteo.com to look up its weather. Leave it empty for where you are: Belie asks once before it uses your location.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), FontSize = 12 });
         _contentPage.Children.Add(_weatherFields);
         Field(_timerFields, "Focus minutes", _timerMinutes); Field(_timerFields, "Break minutes", _timerBreak);
         _contentPage.Children.Add(_timerFields);

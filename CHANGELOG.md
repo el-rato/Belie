@@ -1,5 +1,29 @@
 # Belie patch notes
 
+## [5.1.0] - 2026-12-08 - A livelier island
+
+### Added
+
+- **The island does more.** It can show music controls with how far along the song is, the battery, Caps Lock and Num Lock, a new wallpaper, and new Windows notifications such as messages. You choose whether it shows what a notification says, and which apps stay off it.
+- **Style the island your way.** Make it a floating pill or a notch joined to the edge of the screen, and pick its colors, roundness, height and font. The Notch rice now uses the notch shape.
+- **Weather where you are.** Leave the place empty and Belie asks once whether it may use your rounded location for the weather.
+- **A bin for wallpapers.** Drag a wallpaper out of a profile's row and drop it on the bin to remove it. Belie asks first, and Cancel is the default.
+- **Weekly levels for the creature team.** Levels start over every Monday, and the team shows how many days are left. Levels follow the bar's accent color.
+
+### Changed
+
+- **Shorter settings pages.** Settings few people need are folded away, empty boxes show an example, and many fields offer choices instead of an empty box. The wheel scrolls the settings wherever the pointer is.
+- **Discover remembers downloads.** A Wallhaven wallpaper you already downloaded shows as downloaded, and NSFW choices appear only once you have saved an API key.
+- **The top bar of the main window** lets go of page names one at a time, least used first, so it never sits half empty.
+
+### Fixed
+
+- **Now playing stays put** when two players are going at once, and a song is no longer read again when Windows hands back the same player.
+
+### Updating
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.0.0] - 2026-11-30 - Belie 5
 
 Belie 5 brings together the new look and the new transitions from the 4.3 updates. If you already have 4.3.2, nothing else changes.

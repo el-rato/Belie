@@ -103,6 +103,7 @@ internal sealed partial class DesktopCanvasView
             var local = DateTime.SpecifyKind(date.Date.Add(time.ToTimeSpan()), DateTimeKind.Unspecified);
             if (!TimeZoneInfo.Local.IsInvalidTime(local)) draft.Target = new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));
         }
+        WatchHost();
         _previewWindow ??= new DesktopWidgetWindow(draft, _store);
         _previewWindow.UpdatePreview(draft, DesktopWidgetWindow.PreviewScale(draft));
         if (_preview.Child == null)

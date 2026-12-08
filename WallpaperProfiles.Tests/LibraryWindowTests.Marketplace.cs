@@ -157,6 +157,13 @@ public sealed partial class LibraryWindowTests
         Click(window, "MarketSearchButton");
         await WaitUntil(() => !Loading());
         Assert.Single(gallery.Items.Cast<object>());
+        // Found again, the wallpaper already in the library is not offered for download a second time.
+        gallery.SelectedIndex = 0;
+        await WaitUntil(() => ((TextBlock)window.FindName("MarketTagStatus")).Text != "Loading website tags…");
+        Assert.Equal("Downloaded ✓", downloadButton.Content);
+        Assert.False(downloadButton.IsEnabled);
+        Assert.Equal(Visibility.Visible, ((Button)window.FindName("MarketUseButton")).Visibility);
+        gallery.UnselectAll();
         Click(window, "LocalLibraryTab");
         Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("LocalGalleryPane")).Visibility);
     }

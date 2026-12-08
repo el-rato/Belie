@@ -64,8 +64,9 @@ internal sealed class WindowsNowPlayingSource : INowPlayingSource
         && !(choice.Genres?.Any(genre => new[] { "podcast", "audiobook", "spoken word", "speech" }
             .Any(kind => genre.Contains(kind, StringComparison.OrdinalIgnoreCase))) ?? false);
     internal static int? ChooseMusicSession(IReadOnlyList<MusicSessionChoice> sessions) => Enumerable.Range(0, sessions.Count)
+        // With two players going at once, the one already shown stays, rather than following Windows back and forth.
         .Where(index => IsMusic(sessions[index])).OrderByDescending(index => sessions[index].Playing)
-        .ThenByDescending(index => sessions[index].Current).ThenByDescending(index => sessions[index].Previous)
+        .ThenByDescending(index => sessions[index].Previous).ThenByDescending(index => sessions[index].Current)
         .Select(index => (int?)index).FirstOrDefault();
     private static Task<GlobalSystemMediaTransportControlsSessionManager>? _managerTask;
     private static readonly object ManagerLock = new();
@@ -89,11 +90,17 @@ internal sealed class WindowsNowPlayingSource : INowPlayingSource
     private void MediaChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
         => Interlocked.Increment(ref _mediaVersion);
 
+    private string? _sessionApp;
+
     private void UseSession(GlobalSystemMediaTransportControlsSession? session)
     {
         if (ReferenceEquals(_session, session)) return;
         if (_session != null) _session.MediaPropertiesChanged -= MediaChanged;
+        // Windows may hand back a new object for the same player; that is not a new song, so what was read is kept.
+        var same = session != null && session.SourceAppUserModelId == _sessionApp;
         _session = session;
+        _sessionApp = session?.SourceAppUserModelId;
+        if (same) { session!.MediaPropertiesChanged += MediaChanged; Interlocked.Increment(ref _mediaVersion); return; }
         _readVersion = -1;
         Interlocked.Increment(ref _mediaVersion);
         _metadata = new();
@@ -122,7 +129,8 @@ internal sealed class WindowsNowPlayingSource : INowPlayingSource
                     candidates.Add((candidate, media, new MusicSessionChoice(candidate.SourceAppUserModelId,
                         info.PlaybackType, media.PlaybackType,
                         info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
-                        ReferenceEquals(candidate, current), ReferenceEquals(candidate, _session), media.Genres.ToArray())));
+                        ReferenceEquals(candidate, current) || candidate.SourceAppUserModelId == current?.SourceAppUserModelId,
+                        candidate.SourceAppUserModelId == _sessionApp, media.Genres.ToArray())));
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch { /* A closed or unreadable player must not hide another music session. */ }
