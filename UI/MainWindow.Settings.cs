@@ -41,6 +41,12 @@ internal partial class MainWindow
         dialog.ShowDialog();
     }
 
+    private void About_Click(object sender, RoutedEventArgs e)
+    {
+        var owner = (sender as DependencyObject) is { } source ? Window.GetWindow(source) ?? this : this;
+        new AboutWindow(owner, () => ReleaseNotes_Click(sender, e)).ShowDialog();
+    }
+
     private async void UpdateNow_Click(object sender, RoutedEventArgs e)
     {
         if (System.Windows.Application.Current is App app) await app.InstallUpdateAsync();

@@ -269,6 +269,8 @@ public class LockScreenTests
     [InlineData(LockStyle.Bento, true)]
     [InlineData(LockStyle.Anime, false)]
     [InlineData(LockStyle.Anime, true)]
+    [InlineData(LockStyle.Washi, false)]
+    [InlineData(LockStyle.Washi, true)]
     public void Each_style_shows_the_clock_over_the_blurred_wallpaper(LockStyle style, bool asks)
     {
         Exception? failure = null;
@@ -525,6 +527,152 @@ public class LockScreenTests
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
+    [Theory]
+    [InlineData("Light")]
+    [InlineData("SemiBold")]
+    public void Washi_brings_its_own_Mincho_with_every_character_it_draws(string weight)
+    {
+        var family = LockScreenView.WashiFont(weight);
+        var found = family.GetTypefaces().Select(face => face.TryGetGlyphTypeface(out var glyphs) ? glyphs : null).FirstOrDefault(glyphs => glyphs != null);
+        Assert.NotNull(found);
+        Assert.Equal($"Belie Washi {weight}", found!.FamilyNames.Values.First());
+        var drawn = "0123456789: " + string.Concat(Enumerable.Range(0, 365).Select(day => LockScreenView.JapaneseDate(new DateTime(2026, 1, 1).AddDays(day))))
+            + string.Concat(Enumerable.Range(0, 7).Select(day => LockScreenView.JapaneseWeekday(new DateTime(2026, 12, 6 + day))));
+        foreach (var c in drawn) Assert.True(found.CharacterToGlyphMap.ContainsKey(c), $"'{c}' is missing");
+    }
+
+    [Fact]
+    public void An_open_lock_screen_follows_the_wallpaper_when_it_changes()
+    {
+        Exception? failure = null;
+        var folder = Path.Combine(Path.GetTempPath(), "belie-lock-follow-" + Guid.NewGuid().ToString("N"));
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                string Picture(string name, Color color)
+                {
+                    var path = Path.Combine(folder, name);
+                    using var bitmap = new Bitmap(320, 180);
+                    using (var graphics = Graphics.FromImage(bitmap)) graphics.Clear(color);
+                    bitmap.Save(path, ImageFormat.Png);
+                    return path;
+                }
+                var first = Picture("first.png", Color.SteelBlue);
+                var second = Picture("second.png", Color.IndianRed);
+                var store = new LockScreenStore(folder);
+                store.SaveState(new LockScreenState { Wallpaper = first });
+                var view = new LockScreenView(new LockScreenSettings { Style = LockStyle.Washi }, store.LoadState(), live: false, secure: false);
+                var window = new Window { Content = view, Width = 640, Height = 360, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
+                window.Show();
+                Pump();
+                var images = Descendants(view).OfType<System.Windows.Controls.Image>().ToList();
+                var before = images.Select(image => image.Source).ToList();
+                using var following = LockScreenWindow.FollowWallpaper(store.StateFile, () => true, now => _ = view.ChangeWallpaperAsync(now));
+                Assert.NotNull(following);
+                store.SaveState(new LockScreenState { Wallpaper = second });
+                for (var waited = 0; waited < 5000 && view.ShownWallpaper != second; waited += 100) Pump(100);
+                Pump(800);
+                Assert.Equal(second, view.ShownWallpaper);
+                // A new picture is drawn, not the one it opened with.
+                Assert.Contains(images, image => image.Source is BitmapSource && !before.Contains(image.Source));
+                window.Close();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)));
+        try { Directory.Delete(folder, true); } catch (IOException) { }
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void A_recovery_code_is_kept_only_as_a_hash_and_forgives_how_it_is_typed()
+    {
+        var (code, hash) = RecoveryCodes.Make();
+        Assert.Matches("^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$", code);
+        Assert.DoesNotContain(code.Replace("-", ""), hash.Hash + hash.Salt);
+        Assert.NotEqual(code, RecoveryCodes.Make().Code);
+        using (var exact = Secure(code)) Assert.True(RecoveryCodes.Verify(exact, hash));
+        // Lower case, no dashes, spaces, and a 0 written as O or a 1 as I or L all still work.
+        var loose = code.Replace("-", " ").ToLowerInvariant().Replace('0', 'o').Replace('1', 'l');
+        using (var typed = Secure(loose)) Assert.True(RecoveryCodes.Verify(typed, hash));
+        var wrong = (code[0] == 'A' ? 'B' : 'A') + code[1..];
+        using (var typed = Secure(wrong)) Assert.False(RecoveryCodes.Verify(typed, hash));
+        using (var shorter = Secure(code[..^1])) Assert.False(RecoveryCodes.Verify(shorter, hash));
+    }
+
+    [Fact]
+    public void A_forgotten_password_gets_back_in_with_the_recovery_code_which_then_removes_it()
+    {
+        Exception? failure = null;
+        var folder = Path.Combine(Path.GetTempPath(), "belie-lock-recovery-" + Guid.NewGuid().ToString("N"));
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                using var secret = Secure("letmein");
+                var (code, hash) = RecoveryCodes.Make();
+                var settings = new LockScreenSettings { Mode = LockMode.BeliePassword, HasPassword = false, OwnPassword = OwnPasswords.Make(secret), RecoveryCode = hash };
+                var store = new LockScreenStore(folder);
+                store.Save(settings);
+                var view = new LockScreenView(settings, new LockScreenState(), live: false, secure: false, asksPassword: true);
+                var window = new Window { Content = view, Width = 960, Height = 540, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
+                window.Show();
+                Pump();
+                var unlocked = false; var recovered = false;
+                view.Unlocked += () => unlocked = true;
+                view.Recovered += () => recovered = true;
+                var forgot = Descendants(view).OfType<System.Windows.Controls.Button>().Single(button => Equals(button.Content, "Forgot password?"));
+                forgot.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Assert.True(view.Recovering);
+                Assert.True(view.AskingPassword);
+                Assert.Contains("Recovery code", Descendants(view).OfType<TextBlock>().Select(text => text.Text));
+                var box = Descendants(view).OfType<PasswordBox>().Single();
+                void Type(string text)
+                {
+                    box.Password = text;
+                    box.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(box)!, 0, System.Windows.Input.Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+                    Pump(900);
+                }
+                // The password itself is not a recovery code.
+                Type("letmein");
+                Assert.False(unlocked);
+                Assert.Contains(Descendants(view).OfType<TextBlock>(), text => text.Text.StartsWith("Wrong recovery code."));
+                Type(code);
+                Assert.True(recovered);
+                Assert.True(unlocked);
+
+                // What the lock window does then: the forgotten password and the used code are gone.
+                var before = LockScreenWindow.Store;
+                LockScreenWindow.Store = store;
+                try { LockScreenWindow.ForgetOwnPassword(); } finally { LockScreenWindow.Store = before; }
+                var saved = store.Load();
+                Assert.Null(saved.OwnPassword);
+                Assert.Null(saved.RecoveryCode);
+                Assert.Equal(LockMode.BeliePassword, saved.Mode);
+                window.Close();
+
+                // Without a code, it says how to get in anyway.
+                var none = new LockScreenView(new LockScreenSettings { Mode = LockMode.BeliePassword, HasPassword = false, OwnPassword = OwnPasswords.Make(secret) }, new LockScreenState(), live: false, secure: false, asksPassword: true);
+                window = new Window { Content = none, Width = 960, Height = 540, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
+                window.Show();
+                Pump();
+                none.Forgot();
+                Assert.False(none.Recovering);
+                Assert.Contains(Descendants(none).OfType<TextBlock>(), text => text.Text.StartsWith("No recovery code was made. Press Ctrl+Alt+Del"));
+                window.Close();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(90)));
+        try { Directory.Delete(folder, true); } catch (IOException) { }
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
     [Fact]
     public void The_lock_accent_is_the_wallpapers_strongest_hue_and_silver_for_a_grey_one()
     {
@@ -612,7 +760,7 @@ public class LockScreenTests
             try
             {
                 var store = new LockScreenStore(folder);
-                store.Save(new LockScreenSettings { HasPassword = true, Previous = new ScreenSaverBackup { TimeOut = "600" } });
+                using (var own = Secure("letmein")) store.Save(new LockScreenSettings { HasPassword = true, OwnPassword = OwnPasswords.Make(own), Previous = new ScreenSaverBackup { TimeOut = "600" } });
                 var page = new LockScreenPage(store, service: null);
                 var window = new Window { Content = page, Width = 900, Height = 700, Left = -20000, Top = -20000, ShowInTaskbar = false, ShowActivated = false };
                 window.Show();
@@ -635,6 +783,8 @@ public class LockScreenTests
                     using var file = File.Create(Path.Combine(shots, "lock-page.png"));
                     encoder.Save(file);
                 }
+                // A recovery code used on the lock screen meanwhile removed the password: the page's older copy must not bring it back.
+                var recovered = store.Load(); recovered.OwnPassword = null; store.Save(recovered);
                 Assert.True(page.SaveNow());
                 Assert.Equal(LockStyle.Glass, store.Load().Style);
                 var saved = store.Load();
@@ -642,6 +792,7 @@ public class LockScreenTests
                 // What the page does not show is kept.
                 Assert.True(saved.HasPassword);
                 Assert.Equal("600", saved.Previous!.TimeOut);
+                Assert.Null(saved.OwnPassword);
                 window.Close();
             }
             catch (Exception ex) { failure = ex; }

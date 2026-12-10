@@ -39,6 +39,11 @@ internal sealed class LockScreenPage : SettingsPage<LockScreenSettings>
 
     protected override void Store(LockScreenSettings settings)
     {
+        // The password and its recovery code are changed only on purpose, and a recovery code used on the lock screen
+        // removes them from the file: the copy this page holds is never written back over that.
+        var saved = _store.Load();
+        settings.OwnPassword = saved.OwnPassword;
+        settings.RecoveryCode = saved.RecoveryCode;
         _store.Save(settings);
         _service?.Apply();
         ShowPreview(settings);
@@ -133,15 +138,18 @@ internal sealed class LockScreenPage : SettingsPage<LockScreenSettings>
         var warning = Hint(WarningText(settings));
         // Belie's own password, for this mode: set here, kept only as a hash.
         var setOwn = Press(settings.OwnPassword == null ? "Set" : "Change", "LockScreenSetOwnPassword", () => SetOwnPassword());
-        var removeOwn = Press("Remove", "LockScreenRemoveOwnPassword", () => StoreOwnPassword(null));
-        setOwn.Margin = new Thickness(0); removeOwn.Margin = new Thickness(8, 0, 0, 0);
-        var ownRow = Row("Belie password", "LockScreenOwnPassword", setOwn, removeOwn);
+        var removeOwn = Press("Remove", "LockScreenRemoveOwnPassword", () => StoreOwnPassword(null, null));
+        var recovery = Press("Recovery code", "LockScreenRecoveryCode", () => NewRecoveryCode());
+        setOwn.Margin = new Thickness(0); removeOwn.Margin = recovery.Margin = new Thickness(8, 0, 0, 0);
+        var more = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        more.Children.Add(recovery); more.Children.Add(removeOwn);
+        var ownRow = Row("Belie password", "LockScreenOwnPassword", setOwn, more);
         var ownText = Hint(OwnText(settings));
         void ShowOwn(LockScreenSettings now)
         {
             var on = now.Mode == LockMode.BeliePassword;
             warning.Visibility = ownRow.Visibility = ownText.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            removeOwn.Visibility = now.OwnPassword != null ? Visibility.Visible : Visibility.Collapsed;
+            removeOwn.Visibility = recovery.Visibility = now.OwnPassword != null ? Visibility.Visible : Visibility.Collapsed;
             setOwn.Content = now.OwnPassword == null ? "Set" : "Change";
             ownText.Text = OwnText(now); warning.Text = WarningText(now);
         }
@@ -208,9 +216,11 @@ internal sealed class LockScreenPage : SettingsPage<LockScreenSettings>
 
     private Action<LockScreenSettings>? _showOwn;
 
-    private static string OwnText(LockScreenSettings settings) => settings.OwnPassword != null
-        ? "Belie's screen asks for this one, not your Windows password."
-        : settings.HasPassword == false ? "Set one to have something to type." : "Not set: your Windows password is used.";
+    private static string OwnText(LockScreenSettings settings) => settings.OwnPassword == null
+        ? settings.HasPassword == false ? "Set one to have something to type." : "Not set: your Windows password is used."
+        : settings.RecoveryCode != null ? "Belie's screen asks for this one, not your Windows password. Forgot it? Your recovery code gets you back in."
+        : LockScreenService.CanHandOver(settings) ? "Belie's screen asks for this one, not your Windows password. Forgot it? Use Windows sign-in on the lock screen."
+        : "Belie's screen asks for this one, not your Windows password. There's no recovery code yet: make one, in case you forget it.";
 
     private static string WarningText(LockScreenSettings settings) => LockScreenService.CanHandOver(settings)
         ? $"Not a real lock: Ctrl+Alt+Del can get past it. After {LockScreenSystem.MostTries} wrong tries, Windows takes over."
@@ -219,15 +229,32 @@ internal sealed class LockScreenPage : SettingsPage<LockScreenSettings>
     /// <summary>Asks for a new password twice and keeps its hash.</summary>
     private void SetOwnPassword()
     {
-        var made = OwnPasswordDialog.Ask(Window.GetWindow(this));
-        if (made != null) StoreOwnPassword(made);
+        if (OwnPasswordDialog.Ask(Window.GetWindow(this)) is { } made) StoreOwnPassword(made.Password, made.Recovery);
     }
 
-    private void StoreOwnPassword(OwnPassword? own)
+    /// <summary>A new recovery code for the password there is, shown once. The old one stops working.</summary>
+    private void NewRecoveryCode()
+    {
+        var owner = Window.GetWindow(this);
+        if (_store.Load().RecoveryCode != null && System.Windows.MessageBox.Show(owner!,
+                "Make a new recovery code? The one you have now stops working.", "Recovery code",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var code = OwnPasswordDialog.NewCode(owner);
+        SaveNow();
+        var saved = _store.Load();
+        if (saved.OwnPassword == null) return;
+        saved.RecoveryCode = code;
+        _store.Save(saved);
+        _showOwn?.Invoke(saved);
+        Status = "New recovery code made.";
+    }
+
+    private void StoreOwnPassword(OwnPassword? own, OwnPassword? recovery)
     {
         SaveNow();
         var saved = _store.Load();
         saved.OwnPassword = own;
+        saved.RecoveryCode = recovery;
         _store.Save(saved);
         _service?.Apply();
         _showOwn?.Invoke(saved);
@@ -246,7 +273,8 @@ internal sealed class LockScreenPage : SettingsPage<LockScreenSettings>
         (LockStyle.Neon, "Neon", "Glow over a horizon grid"),
         (LockStyle.Minimal, "Minimal", "Thin clock, little else"),
         (LockStyle.Bento, "Bento", "Tiles for everything"),
-        (LockStyle.Anime, "Anime", "Sharp art, manga clock, speech bubble")
+        (LockStyle.Anime, "Anime", "Sharp art, manga clock, speech bubble"),
+        (LockStyle.Washi, "Washi", "Thin Mincho, brush circle, a seal")
     };
 
     /// <summary>A small live picture of each style, so the choice is made by looking rather than by name.</summary>

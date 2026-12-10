@@ -127,6 +127,7 @@
                     <TextBlock x:Name="UpdateStatusText" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite"/>
                     <WrapPanel Margin="0,12,0,0">
                         <Button x:Name="WhatsNewButton" Content="What's new" Click="ReleaseNotes_Click" Padding="12,8" FontSize="12" Margin="0,0,8,0"/>
+                        <Button x:Name="AboutButton" Content="About Belie" Click="About_Click" Padding="12,8" FontSize="12" Margin="0,0,8,0" AutomationProperties.Name="About Belie"/>
                         <Button x:Name="AvailableReleaseNotesButton" Content="Release notes" Tag="Update" Click="ReleaseNotes_Click" Padding="12,8" FontSize="12" Visibility="Collapsed"/>
                     </WrapPanel>
                     <Button x:Name="SettingsUpdateButton" Content="Update and restart" Click="UpdateNow_Click" Visibility="Collapsed" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" Margin="0,12,0,0"/>

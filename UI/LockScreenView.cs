@@ -142,6 +142,7 @@ internal sealed class LockScreenView : Grid
             case LockStyle.Minimal: BuildMinimal(); break;
             case LockStyle.Bento: BuildBento(); break;
             case LockStyle.Anime: BuildAnime(); break;
+            case LockStyle.Washi: BuildWashi(); break;
             default: BuildHyprlock(); break;
         }
     }
@@ -154,7 +155,7 @@ internal sealed class LockScreenView : Grid
     {
         LockStyle.Terminal => FieldKind.Prompt,
         LockStyle.Wordmark => FieldKind.Box,
-        LockStyle.Minimal => FieldKind.Underline,
+        LockStyle.Minimal or LockStyle.Washi => FieldKind.Underline,
         LockStyle.Neon => FieldKind.Neon,
         LockStyle.Anime => FieldKind.Bubble,
         _ => FieldKind.Pill
@@ -171,10 +172,11 @@ internal sealed class LockScreenView : Grid
             LockStyle.Terminal => First("JetBrainsMono Nerd Font", "JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas"),
             LockStyle.Glass or LockStyle.Analog or LockStyle.Minimal or LockStyle.Bento => First("Segoe UI Variable Display", "Segoe UI"),
             LockStyle.Anime => First("Segoe UI Black", "Bahnschrift", "Segoe UI"),
+            LockStyle.Washi => "",
             _ => First("JetBrainsMono Nerd Font", "JetBrains Mono", "Segoe UI Variable Display", "Segoe UI")
         };
         var clock = _settings.ClockFont.Trim().Length > 0 ? _settings.ClockFont.Trim() : own;
-        _clockFont = new FontFamily(clock + ", Segoe UI");
+        _clockFont = clock.Length > 0 ? new FontFamily(clock + ", Segoe UI") : WashiFont("Light");
         _textFont = _settings.Style switch
         {
             LockStyle.Terminal => _clockFont,
@@ -187,6 +189,8 @@ internal sealed class LockScreenView : Grid
     /// the color wheel that the ring still reads as the wallpaper's color.</summary>
     private LinearGradientBrush Ring()
     {
+        // Washi's one line is the wallpaper's color, plain and still.
+        if (_settings.Style == LockStyle.Washi) return new LinearGradientBrush(_accent, _accent, 0);
         var second = Turn(_accent, 24);
         var ring = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
         ring.GradientStops.Add(new GradientStop(_accent, 0));
@@ -370,17 +374,19 @@ internal sealed class LockScreenView : Grid
     private void BuildField()
     {
         var terminal = Kind == FieldKind.Prompt;
+        // A prompt, and Washi's line under a left-aligned clock, write from the left like the words around them.
+        var fromLeft = terminal || _settings.Style == LockStyle.Washi;
         _password.Foreground = Text; _password.CaretBrush = Accent; _password.FontFamily = _textFont; _password.FontSize = terminal ? 24 : 22;
-        _password.HorizontalContentAlignment = terminal ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        _password.HorizontalContentAlignment = fromLeft ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         _password.Visibility = _asks ? Visibility.Visible : Visibility.Collapsed;
         _placeholder.FontFamily = _textFont; _placeholder.FontSize = terminal ? 22 : 19; _placeholder.Foreground = Soft(.55);
-        if (terminal) _placeholder.HorizontalAlignment = HorizontalAlignment.Left;
+        if (fromLeft) _placeholder.HorizontalAlignment = HorizontalAlignment.Left;
         _placeholder.Margin = new Thickness(6, 0, 0, 0);
         if (Kind == FieldKind.Neon) { _placeholder.Foreground = new SolidColorBrush(Color.FromArgb(200, _accent.R, _accent.G, _accent.B)); _password.PasswordChar = '■'; }
         System.Windows.Automation.AutomationProperties.SetName(_password, "Password");
         // The box takes the keys but shows nothing itself; the typed characters are drawn over it, so they can move.
         _password.Foreground = Brushes.Transparent; _password.SelectionBrush = Brushes.Transparent; _password.SelectionOpacity = 0;
-        _dots.HorizontalAlignment = terminal ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        _dots.HorizontalAlignment = fromLeft ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         _dots.VerticalAlignment = VerticalAlignment.Center; _dots.IsHitTestVisible = false;
         _caret.Fill = Accent; _caret.Width = 2.5; _caret.Height = terminal ? 26 : 24; _caret.RadiusX = _caret.RadiusY = 1.2;
         _caret.Margin = new Thickness(4, 0, 0, 0); _caret.VerticalAlignment = VerticalAlignment.Center; _caret.Visibility = Visibility.Collapsed;
@@ -455,15 +461,53 @@ internal sealed class LockScreenView : Grid
             else if (e.Key == System.Windows.Input.Key.Escape) { e.Handled = true; HidePassword(); }
         };
         _quiet.Tick += (_, _) => HidePassword();
+        if (_settings.OwnPassword != null)
+        {
+            _forgot = LinkButton("Forgot password?", "Get back in with the recovery code you saved.");
+            _forgot.Click += (_, _) => Forgot();
+        }
         // With Belie's own password and none on Windows, Windows would let anyone in, so it is not offered.
         if (!_canHandOver) return;
-        _windowsSignIn = new System.Windows.Controls.Button
-        {
-            Content = "Use Windows sign-in", Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Text, FontFamily = _textFont,
-            FontSize = 15, Opacity = .6, Cursor = System.Windows.Input.Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), Padding = new Thickness(8, 4, 8, 4),
-            ToolTip = "Locks with Windows, which also takes a PIN, face or fingerprint."
-        };
+        _windowsSignIn = LinkButton("Use Windows sign-in", "Locks with Windows, which also takes a PIN, face or fingerprint.");
         _windowsSignIn.Click += (_, _) => HandOver?.Invoke();
+    }
+
+    private System.Windows.Controls.Button LinkButton(string text, string tip) => new()
+    {
+        Content = text, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Text, FontFamily = _textFont,
+        FontSize = 15, Opacity = .6, Cursor = System.Windows.Input.Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), Padding = new Thickness(8, 4, 8, 4),
+        ToolTip = tip
+    };
+
+    private System.Windows.Controls.Button? _forgot;
+    private bool _recovering;
+
+    /// <summary>The recovery code was right: the forgotten password should be removed.</summary>
+    public event Action? Recovered;
+
+    /// <summary>Whether the field takes the recovery code rather than the password, for tests.</summary>
+    internal bool Recovering => _recovering;
+
+    /// <summary>
+    /// "Forgot password?": with a recovery code the field takes that instead. Without one, it says how to get in anyway.
+    /// </summary>
+    internal void Forgot()
+    {
+        if (_checking || _waiting) return;
+        if (_settings.RecoveryCode == null)
+        {
+            ShowPassword();
+            _verdict.Text = _canHandOver
+                ? "Use Windows sign-in, then set a new password in Belie."
+                : "No recovery code was made. Press Ctrl+Alt+Del and sign out; once you're back, remove the password in Belie's lock screen settings.";
+            return;
+        }
+        _recovering = !_recovering;
+        _password.Clear();
+        if (_forgot != null) _forgot.Content = _recovering ? "Use the password instead" : "Forgot password?";
+        System.Windows.Automation.AutomationProperties.SetName(_password, _recovering ? "Recovery code" : "Password");
+        ShowPassword();
+        _verdict.Text = _recovering ? "Type the recovery code you saved." : "";
     }
 
     /// <summary>The field's line, thicker while it takes the password.</summary>
@@ -487,7 +531,8 @@ internal sealed class LockScreenView : Grid
     {
         var block = Column(align, _field, _verdict);
         _field.HorizontalAlignment = _verdict.HorizontalAlignment = align;
-        if (_windowsSignIn != null) { _windowsSignIn.HorizontalAlignment = align; block.Children.Add(_windowsSignIn); }
+        foreach (var link in new[] { _forgot, _windowsSignIn })
+            if (link != null) { link.HorizontalAlignment = align; block.Children.Add(link); }
         return block;
     }
 
@@ -585,7 +630,7 @@ internal sealed class LockScreenView : Grid
         // The box's own cursor never shows; a drawn one follows the characters.
         _password.CaretBrush = Brushes.Transparent;
         ShowCaret(_active);
-        _placeholder.Text = typed ? "" : _asks ? (terminal ? "password" : "Enter password")
+        _placeholder.Text = typed ? "" : _asks ? _recovering ? (terminal ? "recovery code" : "Recovery code") : (terminal ? "password" : "Enter password")
             : terminal ? (_secure ? "press any key to unlock_" : "press any key_") : _secure ? "Press any key to unlock" : "Press any key";
         _placeholder.Visibility = typed ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -1324,6 +1369,148 @@ internal sealed class LockScreenView : Grid
         Place(who, HorizontalAlignment.Center, VerticalAlignment.Center, new Thickness(0, 0, 0, 0));
     }
 
+    private TextBlock? _seal;
+
+    /// <summary>
+    /// The Mincho that comes with Belie for Washi: Noto Serif JP, cut down to the digits, plain Latin and the kanji of
+    /// dates, in a light and a semibold weight. Windows' own Yu Mincho is an optional extra most computers lack.
+    /// </summary>
+    internal static FontFamily WashiFont(string weight) =>
+        // From the files beside the app, which the screensaver and the settings preview both find, with no WPF app needed.
+        new(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory, "Fonts") + System.IO.Path.DirectorySeparatorChar), $"./#Belie Washi {weight}, Yu Gothic UI, Segoe UI");
+
+    /// <summary>
+    /// Minimal and Japanese, over the wallpaper itself: a thin Mincho clock low on the left inside one open brush circle
+    /// in the wallpaper's color, the date written top to bottom down the right edge over a small seal, and little else.
+    /// A soft shade from the left keeps the writing readable over any picture.
+    /// </summary>
+    private void BuildWashi()
+    {
+        var mincho = WashiFont("Light");
+        var shade = new LinearGradientBrush { StartPoint = new Point(0, .5), EndPoint = new Point(1, .5) };
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(150, 4, 4, 8), 0));
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(60, 4, 4, 8), .45));
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(0, 4, 4, 8), .75));
+        _back.Children.Add(new Rectangle { Fill = shade, IsHitTestVisible = false });
+        var corner = new RadialGradientBrush { Center = new Point(1, 0), GradientOrigin = new Point(1, 0), RadiusX = .35, RadiusY = .6 };
+        corner.GradientStops.Add(new GradientStop(Color.FromArgb(110, 4, 4, 8), 0));
+        corner.GradientStops.Add(new GradientStop(Color.FromArgb(0, 4, 4, 8), 1));
+        _back.Children.Add(new Rectangle { Fill = corner, IsHitTestVisible = false });
+
+        // An ensō in the wallpaper's color: one stroke of the brush, heavy where it starts and thinning where it lifts.
+        // It rises behind the clock like a sun, its foot level with the digits, so it never crosses the words.
+        const double ensoRadius = 190;
+        var enso = new System.Windows.Shapes.Path
+        {
+            Data = Enso(ensoRadius, 18, 3), Fill = Accent, Opacity = .9, IsHitTestVisible = false, Width = ensoRadius * 2, Height = ensoRadius * 2,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+            // Its size does not count in the layout: it reaches up into the empty space above.
+            Margin = new Thickness(-40, -ensoRadius * 2, -ensoRadius * 2, -6)
+        };
+
+        // The bundled face is light already; a chosen font is asked for its light weight.
+        _clock.FontFamily = _clockFont; _clock.FontWeight = _settings.ClockFont.Trim().Length > 0 ? FontWeights.Light : FontWeights.Normal;
+        _clock.FontSize = Math.Clamp(_settings.ClockSize * 1.3, 100, 320);
+        _clock.Foreground = Text; _clock.Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 40, Opacity = .35, Color = Colors.Black };
+        _date.FontWeight = FontWeights.Normal; _date.FontSize = 22; _date.Foreground = Soft(.8); _date.Typography.Capitals = FontCapitals.Normal;
+        _date.Margin = new Thickness(8, 0, 0, 0);
+        var mark = new Rectangle { Width = 56, Height = 2, Fill = Accent, Margin = new Thickness(8, 4, 0, 16), HorizontalAlignment = HorizontalAlignment.Left };
+        _message.Foreground = Soft(.78); _message.Margin = new Thickness(8, 6, 0, 0);
+        foreach (var text in new[] { _clock, _date, _message }) { text.HorizontalAlignment = HorizontalAlignment.Left; text.TextAlignment = TextAlignment.Left; }
+        var time = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
+        time.Children.Add(enso); time.Children.Add(_clock);
+        // One column on one edge: the time, the date and the note, then who it is for over the line to type on.
+        var left = Column(HorizontalAlignment.Left, time, mark, _date, _message);
+        var block = FieldBlock(HorizontalAlignment.Left);
+        block.Margin = new Thickness(2, 0, 0, 0);
+        if (_settings.ShowUser)
+        {
+            _greeting.FontSize = 17; _greeting.Foreground = Soft(.62); _greeting.HorizontalAlignment = HorizontalAlignment.Left;
+            _greeting.Margin = new Thickness(6, 0, 0, 0);
+            block.Children.Insert(0, _greeting);
+        }
+        block.Margin = new Thickness(2, 52, 0, 0);
+        _verdict.TextAlignment = TextAlignment.Left; _verdict.Margin = new Thickness(6, 10, 0, 0); _verdict.MinHeight = 0;
+        // The way back in and Windows sign-in side by side under the line, starting where it starts.
+        var links = block.Children.OfType<System.Windows.Controls.Button>().ToList();
+        if (links.Count > 0)
+        {
+            var row = Row();
+            row.Margin = new Thickness(6, 4, 0, 0);
+            foreach (var link in links)
+            {
+                block.Children.Remove(link);
+                link.Padding = new Thickness(0, 4, 0, 4); link.Margin = new Thickness(0, 0, 26, 0); link.FontSize = 14;
+                row.Children.Add(link);
+            }
+            block.Children.Add(row);
+        }
+        left.Children.Add(block);
+        Place(left, HorizontalAlignment.Left, VerticalAlignment.Bottom, new Thickness(150, 0, 0, 96));
+
+        // The day written down the right edge, as on a hanging scroll, with the weekday's seal under it.
+        TextBlock Vertical(double size, Brush color) => new()
+        {
+            FontFamily = mincho, FontSize = size, Foreground = color, TextAlignment = TextAlignment.Center,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight, LineHeight = size * 1.2, HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _jpDate = Vertical(34, Text);
+        _jpDay = Vertical(20, Soft(.65));
+        _jpDay.Margin = new Thickness(0, 4, 18, 0);
+        var words = Row(_jpDay, _jpDate);
+        words.HorizontalAlignment = HorizontalAlignment.Center;
+        // The seal's character in dark or light, whichever reads on the wallpaper's color.
+        var light = (_accent.R * .299 + _accent.G * .587 + _accent.B * .114) / 255 > .62;
+        _seal = new TextBlock { FontFamily = WashiFont("SemiBold"), FontSize = 26, Foreground = new SolidColorBrush(light ? Color.FromRgb(20, 18, 16) : Colors.White), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var seal = new Border
+        {
+            Child = _seal, Width = 46, Height = 46, CornerRadius = new CornerRadius(5), Background = Accent, Margin = new Thickness(22, 26, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, LayoutTransform = new RotateTransform(-4)
+        };
+        Place(Column(HorizontalAlignment.Center, words, seal), HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, 96, 112, 0));
+
+        // No glass: the weather, the battery and the music are small words at the top.
+        foreach (var part in new[] { _weatherPill, _batteryPill, _musicCard }.OfType<Border>())
+        {
+            part.Background = Brushes.Transparent; part.BorderThickness = new Thickness(0); part.Padding = new Thickness(0); part.Margin = new Thickness(0, 0, 26, 0);
+        }
+        _weather.FontWeight = _battery.FontWeight = _musicTitle.FontWeight = FontWeights.Normal;
+        _weather.FontSize = _battery.FontSize = _musicTitle.FontSize = 17;
+        _weather.Foreground = _battery.Foreground = _musicTitle.Foreground = Soft(.75);
+        var status = Column(HorizontalAlignment.Left, Row(_weatherPill, _batteryPill), _musicCard);
+        _musicCard.HorizontalAlignment = HorizontalAlignment.Left; _musicCard.Margin = new Thickness(0, 14, 0, 0);
+        Place(status, HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(156, 90, 0, 0));
+    }
+
+    /// <summary>
+    /// An open brush circle as one filled shape, <paramref name="heavy"/> wide where the brush comes down and thinning to
+    /// <paramref name="light"/> where it lifts, with the slight wobble of a hand. It fits a square twice the radius.
+    /// </summary>
+    internal static Geometry Enso(double radius, double heavy, double light)
+    {
+        // Starts low on the left, goes round clockwise, and stops short of where it began.
+        const double start = 200, sweep = 318;
+        const int steps = 160;
+        Point On(double r, double degrees) => new(radius + r * Math.Cos(degrees * Math.PI / 180), radius + r * Math.Sin(degrees * Math.PI / 180));
+        var outer = new List<Point>(); var inner = new List<Point>();
+        for (var i = 0; i <= steps; i++)
+        {
+            var t = i / (double)steps;
+            var angle = start + sweep * t;
+            // Full width for the first part of the stroke, then drying out towards the end.
+            var width = light + (heavy - light) * Math.Pow(1 - t, 1.6);
+            var wobble = Math.Sin(t * Math.PI * 3) * radius * .012;
+            outer.Add(On(radius + wobble, angle));
+            inner.Add(On(radius + wobble - width, angle));
+        }
+        inner.Reverse();
+        var figure = new PathFigure { StartPoint = outer[0], IsClosed = true, IsFilled = true };
+        figure.Segments.Add(new PolyLineSegment(outer.Skip(1).Concat(inner), true));
+        var geometry = new PathGeometry(new[] { figure });
+        geometry.Freeze();
+        return geometry;
+    }
+
     private static void Detach(FrameworkElement element)
     {
         if (element.Parent is System.Windows.Controls.Panel panel) panel.Children.Remove(element);
@@ -1371,6 +1558,7 @@ internal sealed class LockScreenView : Grid
         foreach (var echo in _clockEchoes) echo.Text = _clock.Text;
         if (_jpDate != null) _jpDate.Text = string.Join("\n", JapaneseDate(now).ToCharArray());
         if (_jpDay != null) _jpDay.Text = string.Join("\n", JapaneseWeekday(now).ToCharArray());
+        if (_seal != null) _seal.Text = JapaneseWeekday(now)[..1];
         if (_ticks++ % 5 == 0) _ = InfoAsync();
     }
 
@@ -1446,8 +1634,7 @@ internal sealed class LockScreenView : Grid
         var settings = _settings;
         var accent = _accent;
         var still = WallpaperEngine.IsLiveFile(path) && File.Exists(_state.Still) ? _state.Still : path;
-        // The anime style is about the picture, so it stays sharp.
-        var blur = settings.Background == LockBackground.Wallpaper || settings.Style == LockStyle.Anime ? 0 : settings.Blur;
+        var blur = BackgroundBlur();
         // Opening, the sharp wallpaper blurs over, the way hyprlock fades its blur in.
         var opening = _live && blur > .01;
         var drawn = await Task.Run(() => (Blurred: Cached(still, settings, accent, size, blur), Sharp: opening ? Cached(still, settings, accent, size, 0) : null));
@@ -1474,6 +1661,43 @@ internal sealed class LockScreenView : Grid
         zoom.BeginAnimation(ScaleTransform.ScaleXProperty, settle);
         zoom.BeginAnimation(ScaleTransform.ScaleYProperty, settle);
     }
+
+    /// <summary>Anime leaves the art sharp; Washi only softens it a little, so the picture stays the point.</summary>
+    private double BackgroundBlur() => _settings.Background == LockBackground.Wallpaper || _settings.Style == LockStyle.Anime ? 0
+        : _settings.Style == LockStyle.Washi ? Math.Min(_settings.Blur, .18) : _settings.Blur;
+
+    /// <summary>
+    /// The desktop got a new wallpaper while the screen is up, from a slideshow or a profile: the new one fades in behind
+    /// the clock, so the screen never shows an older picture than the desktop. The colors stay as they opened.
+    /// </summary>
+    public async Task ChangeWallpaperAsync(LockScreenState state)
+    {
+        if (state.Wallpaper.Length == 0 || (state.Wallpaper == _state.Wallpaper && state.Still == _state.Still)) return;
+        _state.Wallpaper = state.Wallpaper; _state.Still = state.Still;
+        // A playing video background is left to play; the next time the screen opens it has the new wallpaper.
+        if (_video != null || _unlocking) return;
+        var path = _state.Wallpaper;
+        var still = WallpaperEngine.IsLiveFile(path) && File.Exists(_state.Still) ? _state.Still : path;
+        var size = new System.Drawing.Size(Math.Max(64, (int)(ActualWidth * Dpi())), Math.Max(36, (int)(ActualHeight * Dpi())));
+        var (settings, accent, blur) = (_settings, _accent, BackgroundBlur());
+        var drawn = await Task.Run(() => (Blurred: Cached(still, settings, accent, size, blur), Sharp: _live && blur > .01 ? Cached(still, settings, accent, size, 0) : null));
+        if (drawn.Blurred == null || _unlocking || _state.Wallpaper != path) return;
+        if (!_live || _resting)
+        {
+            _background.BeginAnimation(OpacityProperty, null);
+            _background.Source = drawn.Blurred; _sharp.Source = drawn.Sharp;
+            return;
+        }
+        // The old picture stays underneath while the new one fades in over it.
+        _sharp.Source = _background.Source;
+        _background.Source = drawn.Blurred;
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
+        fade.Completed += (_, _) => { if (!_unlocking) _sharp.Source = drawn.Sharp; };
+        _background.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>The wallpaper the screen shows now, for tests.</summary>
+    internal string ShownWallpaper => _state.Wallpaper;
 
     private double Dpi() => PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1;
 
@@ -1597,6 +1821,12 @@ internal sealed class LockScreenView : Grid
         _quiet.Stop();
         _password.Clear();
         _verdict.Text = "";
+        if (_recovering)
+        {
+            _recovering = false;
+            if (_forgot != null) _forgot.Content = "Forgot password?";
+            System.Windows.Automation.AutomationProperties.SetName(_password, "Password");
+        }
         _active = false;
         Shape(active: false);
         ShowPlaceholder();
@@ -1759,14 +1989,23 @@ internal sealed class LockScreenView : Grid
         bool right;
         // Belie's own password is checked against its hash; otherwise Windows checks the account's, once per try.
         var own = _settings.OwnPassword;
-        try { right = await Task.Run(() => own != null ? OwnPasswords.Verify(typed, own) : LockScreenSystem.VerifyPassword(typed)); }
+        // A recovery code is checked against its own hash, the same way.
+        var recovery = _recovering ? _settings.RecoveryCode : null;
+        try { right = await Task.Run(() => recovery != null ? RecoveryCodes.Verify(typed, recovery) : own != null ? OwnPasswords.Verify(typed, own) : LockScreenSystem.VerifyPassword(typed)); }
         finally { typed.Dispose(); _checking = false; _field.BeginAnimation(OpacityProperty, null); _field.Opacity = 1; }
         // The dots stay on screen for the way out; only their number was ever kept.
         if (right && _live) _unlocking = true;
         _password.Clear();
+        if (right && recovery != null)
+        {
+            // The forgotten password goes, and the code with it: it worked once.
+            Recovered?.Invoke();
+            _verdict.Text = "Recovery code accepted. Your Belie password is removed: set a new one in Belie.";
+            if (_live) await Task.Delay(2600);
+        }
         if (right)
         {
-            _verdict.Text = "Welcome back";
+            if (recovery == null) _verdict.Text = "Welcome back";
             if (_live) { Unlocking?.Invoke(); await PlayUnlockAsync(); }
             else { Flash(Right, 2000); await Task.Delay(260); }
             Unlocked?.Invoke();
@@ -1789,8 +2028,9 @@ internal sealed class LockScreenView : Grid
             return;
         }
         var left = LockScreenSystem.MostTries - _wrong;
-        _verdict.Text = _canHandOver ? $"Wrong password. {left} {(left == 1 ? "try" : "tries")} left before Windows takes over."
-            : $"Wrong password. {left} {(left == 1 ? "try" : "tries")} left.";
+        var what = recovery != null ? "Wrong recovery code." : "Wrong password.";
+        _verdict.Text = _canHandOver ? $"{what} {left} {(left == 1 ? "try" : "tries")} left before Windows takes over."
+            : $"{what} {left} {(left == 1 ? "try" : "tries")} left.";
         var shake = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(380) };
         foreach (var (at, x) in new[] { (0, 0d), (60, -16d), (120, 14d), (180, -10d), (240, 7d), (300, -3d), (380, 0d) })
             shake.KeyFrames.Add(new LinearDoubleKeyFrame(x, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(at))));
