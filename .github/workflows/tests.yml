@@ -1,0 +1,26 @@
+name: Tests
+
+# Runs the same tests the release runs, on the same kind of machine, so a pull request finds out first.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      VSTEST_TELEMETRY_OPTEDIN: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Test
+        run: dotnet test .\WallpaperProfiles.Tests\WallpaperProfiles.Tests.csproj -c Release

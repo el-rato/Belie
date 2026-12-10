@@ -413,6 +413,9 @@ public class LockScreenTests
         using var app = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(pwsh, "-NoProfile -Command Start-Sleep 60") { CreateNoWindow = true, UseShellExecute = false })!;
         try
         {
+            // It starts at whatever priority this test runs at, which a build machine may have lowered.
+            var before = app.PriorityClass;
+            if (before == System.Diagnostics.ProcessPriorityClass.Idle) return;
             var slowed = AppEfficiency.Slow(app.Id, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
             Assert.NotNull(slowed);
             app.Refresh();
@@ -420,7 +423,7 @@ public class LockScreenTests
             Assert.True(AppEfficiency.Throttled(app.Id));
             Assert.True(AppEfficiency.Restore(slowed!));
             app.Refresh();
-            Assert.Equal(System.Diagnostics.ProcessPriorityClass.Normal, app.PriorityClass);
+            Assert.Equal(before, app.PriorityClass);
             Assert.False(AppEfficiency.Throttled(app.Id));
             // An app that is already at the lowest priority is not touched.
             app.PriorityClass = System.Diagnostics.ProcessPriorityClass.Idle;
