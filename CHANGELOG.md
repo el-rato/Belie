@@ -1,5 +1,15 @@
 # Belie patch notes
 
+## [5.2.4] - 2026-12-10 - A top bar that keeps out of the way
+
+### Fixed
+
+- **Browser tabs are yours again.** The bar no longer slides down while you move along or click the tabs at the top of the screen. To bring it back over a full window, push the pointer to the very top and hold it still for a moment.
+- **The bar no longer lingers over your apps.** A dialog in front of a maximized window, or a window that slides under the bar while the pointer is up there, now sends it out of the way, and it goes sooner after the pointer leaves it.
+- **Full-screen apps get the whole screen at once.** The bar steps aside as soon as a game, a video or a browser in full screen covers its monitor, and stays away when you click over to another monitor. A picture-in-picture window floating over a game no longer brings it back.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.2.3] - 2026-12-10 - Words in your wallpaper's color
 
 ### Changed

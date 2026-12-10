@@ -33,6 +33,75 @@ public sealed class TopBarFullscreenTests
     public void AMaximizedWindowUnderTheBarIsNot()
         => Assert.False(TopBarWindow.IsFullscreenApp("Notepad", new Rectangle(0, 40, 1920, 1000), Screen));
 
+    private static readonly Rectangle Strip = new(0, 0, 1920, 40);
+    private static TopBarWindow.ScreenWindow App(string name, Rectangle bounds, bool topmost = false, bool front = false) => new(name, bounds, topmost, front);
+
+    [Fact]
+    public void AFullscreenVideoStaysFullscreenWhenFocusMovesToAnotherMonitor()
+    {
+        // The focus is on a window on the second monitor; this monitor still shows the video.
+        var windows = new[] { App("Notepad", new Rectangle(1920, 100, 800, 600), front: true), App("Chrome_WidgetWin_1", Screen) };
+        Assert.True(TopBarWindow.Read(windows, Screen, Strip).Fullscreen);
+    }
+
+    [Fact]
+    public void APictureInPictureOverAGameDoesNotHideTheGame()
+    {
+        var windows = new[] { App("PiP", new Rectangle(1500, 700, 400, 225), topmost: true), App("UnityWndClass", Screen, front: true) };
+        Assert.True(TopBarWindow.Read(windows, Screen, Strip).Fullscreen);
+    }
+
+    [Fact]
+    public void AWindowInFrontOfTheFullscreenOneEndsIt()
+    {
+        var windows = new[] { App("Notepad", new Rectangle(300, 200, 800, 600), front: true), App("Chrome_WidgetWin_1", Screen) };
+        Assert.False(TopBarWindow.Read(windows, Screen, Strip).Fullscreen);
+    }
+
+    [Fact]
+    public void ADialogInFrontOfAMaximizedWindowLeavesTheWindowUnderTheBar()
+    {
+        var windows = new[] { App("#32770", new Rectangle(700, 300, 500, 400), front: true), App("Notepad", new Rectangle(0, 0, 1920, 1040)) };
+        var (fullscreen, underneath) = TopBarWindow.Read(windows, Screen, Strip);
+        Assert.False(fullscreen);
+        Assert.True(underneath);
+    }
+
+    [Fact]
+    public void TheDesktopAndTheTaskbarAreNeverUnderTheBar()
+    {
+        var windows = new[] { App("Shell_TrayWnd", new Rectangle(0, 1040, 1920, 40), topmost: true), App("Progman", Screen), App("WorkerW", Screen) };
+        Assert.Equal((false, false), TopBarWindow.Read(windows, Screen, Strip));
+    }
+
+    [Fact]
+    public void WindowsOnAnotherMonitorAreLeftOut()
+    {
+        var windows = new[] { App("Chrome_WidgetWin_1", new Rectangle(1920, 0, 1920, 1080), front: true) };
+        Assert.Equal((false, false), TopBarWindow.Read(windows, Screen, Strip));
+    }
+
+    [Fact]
+    public void RestingStillAtTheEdgeCountsUp()
+    {
+        var at = new Point(500, 0);
+        var since = TopBarWindow.Resting(null, at, at, atEdge: true, pressed: false, now: 1000);
+        Assert.Equal(1000, since);
+        Assert.Equal(1000, TopBarWindow.Resting(since, at, new Point(502, 1), atEdge: true, pressed: false, now: 1500));
+    }
+
+    [Fact]
+    public void MovingAlongTheTabsOrClickingOneStartsAgain()
+    {
+        var at = new Point(500, 0);
+        // Sliding across to the next tab.
+        Assert.Equal(1500, TopBarWindow.Resting(1000, at, new Point(640, 0), atEdge: true, pressed: false, now: 1500));
+        // Pressing the mouse button on a tab.
+        Assert.Null(TopBarWindow.Resting(1000, at, at, atEdge: true, pressed: true, now: 1500));
+        // Leaving the edge.
+        Assert.Null(TopBarWindow.Resting(1000, at, new Point(500, 60), atEdge: false, pressed: false, now: 1500));
+    }
+
     [Fact]
     public void ItalicTextGetsRoomForItsLean()
     {

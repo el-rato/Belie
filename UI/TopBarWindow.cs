@@ -216,7 +216,7 @@ internal sealed class TopBarWindow : Window
         _bar.Child = new BarSections((_left, _leftRow), (_center, _centerRow), (_right, _rightRow)); Content = _bar;
         _bar.VerticalAlignment = VerticalAlignment.Top;
         _bar.RenderTransform = _slide;
-        _autoHide.Tick += (_, _) => CheckAutoHide();
+        _autoHide.Tick += (_, _) => { if (_settings.AutoHide) CheckAutoHide(); else CheckFullscreen(); };
 
         _popupClose.Tick += (_, _) =>
         {
@@ -239,25 +239,36 @@ internal sealed class TopBarWindow : Window
             NativeMethods.SetWindowLong(_handle, NativeMethods.GWL_EXSTYLE,
                 (style | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE) & ~NativeMethods.WS_EX_APPWINDOW);
             _dock = new AppBar(HwndSource.FromHwnd(_handle));
-            _dock.FullscreenChanged += fullscreen => { _shellFullscreen = fullscreen; CheckFullscreen(); };
+            // The shell's notice comes late or not at all for some apps, so it only prompts a look of the bar's own.
+            _dock.FullscreenChanged += _ => CheckFullscreen();
             Place(_screen);
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(() => Place(_screen));
         Closed += (_, _) => { _autoHide.Stop(); ClosePopup(); EndSweep(); CompositionTarget.Rendering -= DrawPill; _dock?.Dispose(); };
     }
 
-    private bool _shellFullscreen, _covered;
+    private bool _covered;
 
     // Auto-hide: the bar draws over windows and slides out of their way.
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly System.Windows.Media.TranslateTransform _slide = new();
     private bool _tucked;
     private long? _atEdgeSince;
-    private long _lastWanted;
-    /// <summary>How long the pointer rests at the edge before the bar comes back, so a quick click on a tab there still reaches the app.</summary>
-    private const int RevealDelay = 350;
+    private System.Drawing.Point _restingAt;
+    private long _lastWanted, _lastFree;
+    /// <summary>Whether someone brought the bar back on purpose. Only then does the pointer over it keep it there.</summary>
+    private bool _called;
+    /// <summary>
+    /// How long the pointer must rest, still, at the edge before the bar comes back. Browser tabs live at that edge, so
+    /// moving along them or clicking one never calls the bar; only stopping there does.
+    /// </summary>
+    private const int RevealDelay = 650;
+    /// <summary>How far the pointer may drift while resting, in pixels.</summary>
+    private const int RestSlack = 3;
     /// <summary>How long the bar stays after the pointer leaves it.</summary>
-    private const int HideDelay = 400;
+    private const int HideDelay = 250;
+    /// <summary>How long it waits once a window comes under it: just enough that dragging a window past does not make it flicker.</summary>
+    private const int MakeWayDelay = 120;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool GetCursorPos(out CursorPoint point);
@@ -274,19 +285,102 @@ internal sealed class TopBarWindow : Window
         var point = new System.Drawing.Point(cursor.X, cursor.Y);
         var now = Environment.TickCount64;
         var atEdge = point.X >= _screen.Left && point.X < _screen.Right && (bottom ? point.Y >= _screen.Bottom - 2 : point.Y <= _screen.Top + 1);
-        _atEdgeSince = atEdge ? _atEdgeSince ?? now : null;
-        var busy = bar.Contains(point) && !_tucked || _popup.IsOpen || ContextMenu?.IsOpen == true;
-        if (busy || !Underneath(bar) || _atEdgeSince is { } since && now - since >= RevealDelay) _lastWanted = now;
-        Tuck(now - _lastWanted > (_tucked ? 0 : HideDelay));
+        var pressed = (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0;
+        _atEdgeSince = Resting(_atEdgeSince, _restingAt, point, atEdge, pressed, now);
+        if (_atEdgeSince == now) _restingAt = point;
+        if (_tucked && _atEdgeSince is { } since && now - since >= RevealDelay) _called = true;
+        // Over the bar it stays, but only when it was called: a bar that came back because the edge was clear steps
+        // aside as soon as a window takes that space, even with the pointer there, so the app's tabs can be reached.
+        var busy = bar.Contains(point) && !_tucked && _called || _popup.IsOpen || ContextMenu?.IsOpen == true;
+        if (busy || _called && _tucked) _lastWanted = now;
+        var (fullscreen, underneath) = Look(bar);
+        ShowCovered(fullscreen);
+        if (!underneath) _lastFree = now;
+        // Back at once when wanted or when nothing is under it; away soon after a window comes under it, and a little
+        // later after the pointer leaves it.
+        var stay = _tucked ? now == _lastWanted || now == _lastFree : now - _lastWanted <= HideDelay || now - _lastFree <= MakeWayDelay;
+        Tuck(!stay);
+        if (_tucked) _called = false;
     }
 
-    /// <summary>Whether the window in front reaches under the bar on this monitor.</summary>
-    private bool Underneath(System.Drawing.Rectangle bar)
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
+
+    /// <summary>
+    /// Since when the pointer has rested at the edge, or null. Moving more than a few pixels or pressing a button starts
+    /// the wait again, so working along the top of an app never counts as resting.
+    /// </summary>
+    internal static long? Resting(long? since, System.Drawing.Point restingAt, System.Drawing.Point point, bool atEdge, bool pressed, long now)
     {
+        if (!atEdge || pressed) return null;
+        if (since == null || Math.Abs(point.X - restingAt.X) > RestSlack || Math.Abs(point.Y - restingAt.Y) > RestSlack) return now;
+        return since;
+    }
+
+    /// <summary>One window as seen from the bar: what it is, where it is, and whether it floats over the rest.</summary>
+    internal readonly record struct ScreenWindow(string ClassName, System.Drawing.Rectangle Bounds, bool Topmost, bool Foreground);
+
+    /// <summary>
+    /// What is on the bar's monitor, from the top window down. Full screen when the first app there covers the monitor;
+    /// small windows that float over everything (a picture-in-picture video, a mini player) are looked past. Underneath
+    /// when any app reaches into the bar's strip, not only the one in front: a dialog in front of a maximized window
+    /// leaves the window still under the bar.
+    /// </summary>
+    internal static (bool Fullscreen, bool Underneath) Read(IEnumerable<ScreenWindow> fromTop, System.Drawing.Rectangle monitor, System.Drawing.Rectangle strip)
+    {
+        bool? fullscreen = null;
+        var underneath = false;
+        foreach (var window in fromTop)
+        {
+            if (window.ClassName.Length == 0 || ShellClasses.Contains(window.ClassName) || !window.Bounds.IntersectsWith(monitor)) continue;
+            var covers = IsFullscreenApp(window.ClassName, window.Bounds, monitor);
+            if (fullscreen == null && (covers || !window.Topmost)) fullscreen = covers;
+            if (window.Bounds.IntersectsWith(strip) && (!window.Topmost || window.Foreground)) underneath = true;
+        }
+        return (fullscreen ?? false, underneath);
+    }
+
+    /// <summary>Reads the windows on this monitor, top first. Belie's own windows, its live wallpaper among them, do not count.</summary>
+    private (bool Fullscreen, bool Underneath) Look(System.Drawing.Rectangle strip)
+    {
+        if (_handle == IntPtr.Zero || MonitorBounds(_handle) is not { } monitor) return (false, false);
         var front = NativeMethods.GetForegroundWindow();
-        if (front == IntPtr.Zero || front == _handle || front == NativeMethods.GetShellWindow() || !NativeMethods.IsWindowVisible(front) || NativeMethods.IsIconic(front)) return false;
-        if (ShellClasses.Contains(NativeMethods.ClassName(front)) || !NativeMethods.GetWindowRect(front, out var rect)) return false;
-        return System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom).IntersectsWith(bar);
+        var windows = new List<ScreenWindow>();
+        NativeMethods.EnumWindows((window, _) =>
+        {
+            if (!NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window)) return true;
+            var style = NativeMethods.GetWindowLong(window, NativeMethods.GWL_EXSTYLE);
+            if ((style & NativeMethods.WS_EX_TOOLWINDOW) != 0 && window != front) return true;
+            if (NativeMethods.DwmGetWindowAttribute(window, NativeMethods.DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+            NativeMethods.GetWindowThreadProcessId(window, out var process);
+            if (IsBelie(process)) return true;
+            // The frame as drawn, without the invisible borders Windows adds for resizing.
+            System.Drawing.Rectangle bounds;
+            if (NativeMethods.DwmGetWindowAttribute(window, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS, out NativeMethods.RECT frame, System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.RECT>()) == 0)
+                bounds = System.Drawing.Rectangle.FromLTRB(frame.Left, frame.Top, frame.Right, frame.Bottom);
+            else if (NativeMethods.GetWindowRect(window, out var rect)) bounds = System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+            else return true;
+            if (bounds.Width <= 1 || bounds.Height <= 1 || !bounds.IntersectsWith(monitor)) return true;
+            windows.Add(new ScreenWindow(NativeMethods.ClassName(window), bounds, (style & TopmostStyle) != 0, window == front));
+            return true;
+        }, IntPtr.Zero);
+        return Read(windows, monitor, strip);
+    }
+
+    private const int TopmostStyle = 0x8; // WS_EX_TOPMOST
+    private static readonly Dictionary<uint, bool> BelieProcesses = new();
+    private static readonly string OwnName = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
+
+    private static bool IsBelie(uint process)
+    {
+        if (process == Environment.ProcessId) return true;
+        if (BelieProcesses.TryGetValue(process, out var known)) return known;
+        bool belie;
+        try { using var found = System.Diagnostics.Process.GetProcessById((int)process); belie = string.Equals(found.ProcessName, OwnName, StringComparison.OrdinalIgnoreCase); }
+        catch (Exception) { belie = false; }
+        if (BelieProcesses.Count > 512) BelieProcesses.Clear();
+        BelieProcesses[process] = belie;
+        return belie;
     }
 
     /// <summary>Slides the bar out of view, or back. Out of view, its window is see-through, so clicks reach what is under it.</summary>
@@ -307,29 +401,29 @@ internal sealed class TopBarWindow : Window
 
     private void UpdateAutoHide()
     {
-        if (_settings.AutoHide && !IsPreview) { _autoHide.Start(); return; }
-        _autoHide.Stop();
+        if (IsPreview) { _autoHide.Stop(); return; }
+        // The same look serves both: sliding out of the way, and stepping aside for a full-screen app. A bar that keeps
+        // its own strip only needs the second, so it looks less often.
+        _autoHide.Interval = TimeSpan.FromMilliseconds(_settings.AutoHide ? 100 : 250);
+        _autoHide.Start();
+        if (_settings.AutoHide) return;
         _lastWanted = Environment.TickCount64;
         Tuck(false);
     }
 
     /// <summary>
-    /// Steps aside for a full-screen app on this monitor. Windows also reports "full screen" when the desktop itself
-    /// gets focus (closing the last window does that), so its word is checked against the window actually in front.
-    /// Called on the shell's notice and again whenever the foreground changes.
+    /// Steps aside for a full-screen app on this monitor: the first app there, from the top, covers all of it. The bar
+    /// looks for itself a few times a second, and also when the shell says "full screen" or the window in front changes;
+    /// the shell's word alone came late, missed apps, and counted the desktop.
     /// </summary>
     internal void CheckFullscreen()
     {
-        var covered = false;
-        if (_shellFullscreen)
-        {
-            var front = NativeMethods.GetForegroundWindow();
-            covered = front != IntPtr.Zero && front != NativeMethods.GetShellWindow()
-                && WallpaperProfiles.Workspaces.NativeWindowSystem.MonitorOf(front) == Monitor
-                && NativeMethods.GetWindowRect(front, out var rect) && MonitorBounds(front) is { } monitor
-                && IsFullscreenApp(NativeMethods.ClassName(front),
-                    System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom), monitor);
-        }
+        if (_handle == IntPtr.Zero || IsPreview) return;
+        ShowCovered(Look(System.Drawing.Rectangle.Empty).Fullscreen);
+    }
+
+    private void ShowCovered(bool covered)
+    {
         if (covered == _covered) return;
         _covered = covered;
         Topmost = !covered;
