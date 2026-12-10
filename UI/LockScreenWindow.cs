@@ -1,0 +1,311 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media.Animation;
+using WallpaperProfiles.Engine;
+using WallpaperProfiles.Infrastructure;
+using WallpaperProfiles.Models;
+using WallpaperProfiles.Persistence;
+using Brushes = System.Windows.Media.Brushes;
+using WinForms = System.Windows.Forms;
+
+namespace WallpaperProfiles.UI;
+/// <summary>
+/// One full screen window of the lock screen on each monitor. A key, click or real mouse movement is someone coming back:
+/// that ends it, or, when Belie asks for the password, brings out the password field instead.
+/// </summary>
+internal sealed class LockScreenWindow : Window
+{
+    private readonly Func<bool> _back;
+    private readonly long _opened = Environment.TickCount64;
+    private bool _mayClose;
+
+    /// <param name="back">Someone came back. Returns whether the key should go on to the password field.</param>
+    public LockScreenWindow(UIElement content, System.Drawing.Rectangle bounds, Func<bool> back)
+    {
+        _back = back;
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
+        Background = Brushes.Black; Cursor = System.Windows.Input.Cursors.None; Title = "Belie lock screen";
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = bounds.Left; Top = bounds.Top; Width = bounds.Width; Height = bounds.Height;
+        // A black cover over everything, for when the screen goes dark.
+        var layers = new Grid();
+        layers.Children.Add(content);
+        layers.Children.Add(_dark);
+        Content = layers;
+        SourceInitialized += (_, _) => SetWindowPos(new WindowInteropHelper(this).Handle, new IntPtr(-1), bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x0040);
+        PreviewKeyDown += (_, e) => { Activity?.Invoke(); if (!Back()) e.Handled = true; };
+        // Only a key, or a click on the field, brings the desktop back. Moving the mouse shows the pointer, so it can be
+        // used on the screen, and the pointer goes away again once the mouse is still.
+        _hidePointer.Tick += (_, _) => { _hidePointer.Stop(); if (!_keepPointer) Cursor = System.Windows.Input.Cursors.None; };
+        PreviewMouseMove += (_, e) =>
+        {
+            var at = e.GetPosition(this);
+            var moved = _lastMouse is { } last && Math.Abs(at.X - last.X) + Math.Abs(at.Y - last.Y) > 3;
+            _lastMouse = at;
+            // Windows sends a mouse move or two as the screensaver opens.
+            if (!moved || Environment.TickCount64 - _opened < 700) return;
+            Activity?.Invoke();
+            Cursor = null;
+            _hidePointer.Stop(); _hidePointer.Start();
+        };
+        // Alt+F4 and the like must not close it while it asks for the password.
+        Closing += (_, e) => { if (!_mayClose) e.Cancel = true; };
+    }
+
+    private readonly System.Windows.Shapes.Rectangle _dark = new() { Fill = Brushes.Black, Opacity = 0, IsHitTestVisible = false };
+
+    /// <summary>A key or a real mouse movement.</summary>
+    public event Action? Activity;
+
+    /// <summary>Fades to black, then calls <paramref name="dark"/> once nothing of the screen shows.</summary>
+    public void GoDark(Action dark)
+    {
+        var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(1500));
+        fade.Completed += (_, _) =>
+        {
+            // Holding the end would keep the animation going; the cover is simply left black.
+            if (_dark.Opacity < .99 && !ReferenceEquals(_fading, fade)) return;
+            _dark.BeginAnimation(OpacityProperty, null);
+            _dark.Opacity = 1;
+            dark();
+        };
+        _fading = fade;
+        _dark.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>Takes the black away again.</summary>
+    public void Light()
+    {
+        _fading = null;
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(250));
+        fade.Completed += (_, _) => { if (_fading == null) { _dark.BeginAnimation(OpacityProperty, null); _dark.Opacity = 0; } };
+        _dark.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private DoubleAnimation? _fading;
+
+    private readonly System.Windows.Threading.DispatcherTimer _hidePointer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private System.Windows.Point? _lastMouse;
+    private bool _keepPointer;
+
+    /// <summary>Shows the pointer for good, for the password field and its button.</summary>
+    public void ShowPointer() { _keepPointer = true; Cursor = null; }
+
+    public void CloseNow() { _mayClose = true; _hidePointer.Stop(); Close(); }
+
+    /// <summary>A key the lock screen held back from Windows, which still counts as someone coming back.</summary>
+    public void KeyHeld() { Activity?.Invoke(); Back(); }
+
+    /// <summary>The field was clicked, which counts as a key.</summary>
+    public void FieldClicked() => Back();
+
+    private bool Back()
+    {
+        // Windows sends a mouse move or two as the screensaver opens; those are not someone coming back.
+        if (Environment.TickCount64 - _opened < 700) return false;
+        return _back();
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    /// <summary>
+    /// Shows the lock screen on every monitor and calls <paramref name="closed"/> once it fades away.
+    /// The clock and its lines go on the main monitor; the others show the background alone.
+    /// </summary>
+    /// <param name="asksPassword">Belie's screen takes the password itself (the opt-in mode that does not lock Windows).</param>
+    /// <param name="closed">Called once it is gone, with whether Windows should lock now and take over.</param>
+    /// <summary>How long the lock screen waits, with nobody there, before it goes dark.</summary>
+    internal static TimeSpan DarkAfter { get; set; } = TimeSpan.FromMinutes(1);
+
+    public static IReadOnlyList<Window> ShowAll(LockScreenSettings settings, LockScreenState state, bool secure, Action<bool> closed, bool asksPassword = false)
+    {
+        var windows = new List<LockScreenWindow>();
+        LockScreenView? main = null;
+        KeyboardGuard? guard = null;
+        var leaving = false;
+        var idle = new System.Windows.Threading.DispatcherTimer { Interval = DarkAfter };
+        // Belie's other processes give back their memory while this is up.
+        var up = LocalIpc.Event(EventResetMode.ManualReset, MemoryTrim.LockScreenSignal);
+        MemoryTrim.ShowingLockScreen = true;
+        // Whatever is playing stops while the screen is up.
+        var paused = settings.PauseMedia ? LockMedia.PauseAsync() : Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+        async void Finish(bool handOver)
+        {
+            // It plays again only when you are back at the desktop, not behind Windows' own lock screen.
+            MemoryTrim.ShowingLockScreen = false;
+            up.Dispose();
+            if (!secure && !handOver) await LockMedia.ResumeAsync(await paused);
+            closed(handOver);
+        }
+        void Dismiss(bool handOver)
+        {
+            if (leaving) return;
+            leaving = true;
+            guard?.Dispose(); guard = null;
+            idle.Stop();
+            var left = windows.Count;
+            foreach (var window in windows)
+            {
+                var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220));
+                fade.Completed += (_, _) => { window.CloseNow(); if (--left == 0) Finish(handOver); };
+                window.BeginAnimation(OpacityProperty, fade);
+            }
+        }
+        bool Back()
+        {
+            if (!asksPassword || main == null) { Dismiss(false); return false; }
+            if (main.AskingPassword) return true;
+            foreach (var window in windows) window.ShowPointer();
+            windows[0].Activate();
+            main.ShowPassword();
+            return true;
+        }
+        var quiet = new LockScreenSettings
+        {
+            Background = settings.Background, Blur = settings.Blur, Dim = settings.Dim, AccentColor = settings.AccentColor,
+            ShowWeather = false, ShowBattery = false, ShowNowPlaying = false, ShowHint = false, ClockSize = 0
+        };
+        // After a minute with nobody there the screen goes black and stops drawing, so the computer idles and stays cool.
+        // A key or the mouse brings it back. Windows' own display and lock are not touched.
+        var views = new List<LockScreenView>();
+        var dark = false;
+        idle.Tick += (_, _) =>
+        {
+            idle.Stop();
+            if (leaving || dark) return;
+            dark = true;
+            Logger.Info("Lock screen went dark.");
+            for (var i = 0; i < windows.Count; i++) { var view = views[i]; windows[i].GoDark(() => { if (dark) view.Rest(); }); }
+        };
+        void Active()
+        {
+            if (leaving) return;
+            if (dark)
+            {
+                dark = false;
+                foreach (var view in views) view.Wake();
+                foreach (var window in windows) window.Light();
+            }
+            if (settings.GoDark) { idle.Stop(); idle.Start(); }
+        }
+        foreach (var screen in WinForms.Screen.AllScreens.OrderByDescending(screen => screen.Primary))
+        {
+            var view = new LockScreenView(screen.Primary ? settings : quiet, state, live: true, secure, asksPassword && screen.Primary, backgroundOnly: !screen.Primary);
+            if (screen.Primary)
+            {
+                main = view;
+                view.Unlocked += () => Dismiss(false);
+                // The other screens come into focus along with the main one.
+                view.Unlocking += () => { foreach (var other in views) if (other != view) other.RevealBackground(); };
+                view.HandOver += () => Dismiss(true);
+            }
+            var window = new LockScreenWindow(view, screen.Bounds, Back) { AllowsTransparency = false };
+            if (screen.Primary) view.FieldClicked += window.FieldClicked;
+            window.Activity += Active;
+            windows.Add(window);
+            views.Add(view);
+            window.Show();
+        }
+        // The Windows key, Alt+Tab and the like would bring up the taskbar or Start over the screen. They are held back
+        // always, and count as someone coming back, like any other key.
+        guard = KeyboardGuard.Start(() => windows.FirstOrDefault()?.KeyHeld());
+        windows.FirstOrDefault()?.Activate();
+        if (settings.GoDark) idle.Start();
+        return windows;
+    }
+
+    /// <summary>
+    /// Runs the screensaver: shows the lock screen and ends the process when it goes away. When Windows is to ask for the
+    /// password it also locks the computer on the way out, in case Windows had not. In the opt-in mode Belie asks for the
+    /// password itself, and Windows locks only when Belie hands over to it.
+    /// </summary>
+    public static void RunScreenSaver(System.Windows.Application app)
+    {
+        var store = LockScreenStore.Default;
+        var settings = store.Load();
+        var state = store.LoadState();
+        // Decided from the settings, which hold the password check's answer; the state may still be from before that check.
+        // Settings that are missing or turned off say nothing about locking, so this locks nothing; Windows still does
+        // what its own screensaver setting says.
+        var secure = settings.Enabled && Coordination.LockScreenService.Secure(settings);
+        var asks = settings.Enabled && Coordination.LockScreenService.AsksPassword(settings);
+        Logger.Info($"Lock screen shown as the screensaver ({(asks ? "asks for the password" : secure ? "Windows locks after it" : "no lock")}).");
+        ShowAll(settings, state, secure, handOver =>
+        {
+            if (secure || handOver) LockScreenSystem.Lock();
+            app.Shutdown();
+        }, asks);
+    }
+}
+
+/// <summary>
+/// Holds back the keys that would bring up the taskbar, Start or another window over the lock screen: the Windows key,
+/// Alt+Tab, Alt+Esc, Ctrl+Esc and Alt+F4. Ctrl+Alt+Del belongs to Windows and cannot be held back, which is why this mode is not a real lock.
+/// </summary>
+internal sealed class KeyboardGuard : IDisposable
+{
+    private const int KeyboardLowLevel = 13, KeyDown = 0x0100, SystemKeyDown = 0x0104;
+    private const int Tab = 0x09, Escape = 0x1B, F4 = 0x73, LeftWin = 0x5B, RightWin = 0x5C, Control = 0x11;
+    private readonly HookProc _proc;
+    private readonly Action? _held;
+    private IntPtr _hook;
+
+    private KeyboardGuard(Action? held)
+    {
+        _held = held;
+        _proc = Filter;
+        _hook = SetWindowsHookEx(KeyboardLowLevel, _proc, GetModuleHandle(null), 0);
+    }
+
+    /// <param name="held">Called, a moment later, when a key is held back.</param>
+    public static KeyboardGuard? Start(Action? held = null)
+    {
+        var guard = new KeyboardGuard(held);
+        if (guard._hook != IntPtr.Zero) return guard;
+        Logger.Warn("The lock screen could not hold back the Windows key.");
+        return null;
+    }
+
+    internal static bool Blocks(int key, bool alt, bool control) => key switch
+    {
+        LeftWin or RightWin => true,
+        Tab or F4 => alt,
+        Escape => alt || control,
+        _ => false
+    };
+
+    private IntPtr Filter(int code, IntPtr message, IntPtr data)
+    {
+        if (code >= 0 && (message == KeyDown || message == SystemKeyDown || message == KeyDown + 1 || message == SystemKeyDown + 1))
+        {
+            var key = Marshal.ReadInt32(data);
+            var flags = Marshal.ReadInt32(data, 8);
+            var alt = (flags & 0x20) != 0;
+            var control = (GetAsyncKeyState(Control) & 0x8000) != 0;
+            if (Blocks(key, alt, control))
+            {
+                // Not from inside the hook, which must return quickly.
+                if (_held != null && (message == KeyDown || message == SystemKeyDown))
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(_held);
+                return (IntPtr)1;
+            }
+        }
+        return CallNextHookEx(_hook, code, message, data);
+    }
+
+    public void Dispose()
+    {
+        if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+        _hook = IntPtr.Zero;
+    }
+
+    private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int hook, HookProc proc, IntPtr module, uint thread);
+    [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
+}
+

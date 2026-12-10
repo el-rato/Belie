@@ -1,5 +1,35 @@
 # Belie patch notes
 
+## [5.2.0] - 2026-12-10 - A lock screen of your own
+
+### Added
+
+- **Belie's own lock screen.** Turn it on in **More → Lock screen**. It comes up after a few idle minutes, or at once with **Ctrl+Alt+L**, and takes its colors from your wallpaper.
+- **Ten styles to pick from**, each shown live: Hyprlock, Stacked, Glass, Terminal, Wordmark, Analog, Neon, Minimal, and two new ones:
+  - **Bento** puts everything in rounded tiles: a large clock, this month's calendar, weather, battery, what's playing, you, and the password.
+  - **Anime** leaves your wallpaper sharp and adds a manga-style clock, the date written down the side in Japanese, drifting petals that blow about as you type, and a speech-bubble password field.
+- **With or without a password.** Without a Windows password it is a privacy screen that any key clears. With **Belie password**, Belie asks for your Windows password itself, so you sign in only once. You can also set a password just for Belie; it is never stored, only a salted hash of it.
+- **Smooth typing.** Each character pops in, deleting shrinks it away, and a soft cursor shows as soon as you click the field. The right password lights the field in your accent color, shows a check mark, and lifts the screen away as the wallpaper comes into focus.
+- **The lines you want.** Show or hide your picture and name, a message, the weather, the battery and what's playing.
+- **The same picture on the Windows lock screen**, so one gives way to the other without a jump.
+
+### Keeping cool while you're away
+
+- **Music and videos pause** when the lock screen comes up, and only what it paused plays again when you're back.
+- **The screen goes dark after a minute** and stops drawing. A key or the mouse brings it back.
+- **After 10 minutes locked, your apps go into Windows' efficiency mode**, and come out of it when you unlock. Windows' own programs are left alone.
+- **Belie gives back memory** while the screen is locked.
+
+All four can be turned off on the **Locking** tab.
+
+### Good to know
+
+- The Windows key, Alt+Tab and similar shortcuts are held back while the lock screen is up. Ctrl+Alt+Del and Win+L still belong to Windows.
+- The Belie password keeps people out of your desktop, but it does not replace Windows sign-in. For real security, keep a Windows password too.
+
+### Updating
+
+Read these notes offline at **Settings → App updates → What’s new**.
 ## [5.1.1] - 2026-12-08 - Shuffle in Discover
 
 ### Added

@@ -78,6 +78,9 @@
                                     <Button x:Name="SwitcherNavButton" AutomationProperties.Name="Wallpaper switcher" Style="{StaticResource NavigationButton}" Click="ShowSwitcher_Click" Margin="0,0,0,2">
                                         <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Switcher}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Switcher"/></StackPanel>
                                     </Button>
+                                    <Button x:Name="LockScreenNavButton" AutomationProperties.Name="Lock screen" Style="{StaticResource NavigationButton}" Click="ShowLockScreen_Click" Margin="0,0,0,2">
+                                        <StackPanel Orientation="Horizontal"><Control Template="{StaticResource Icon.Lock}" Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Lock screen"/></StackPanel>
+                                    </Button>
                                 </StackPanel>
                             </Border>
                         </Popup>
@@ -642,6 +645,7 @@
         <ContentControl x:Name="TeamPane" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         <ContentControl x:Name="TransitionsPane" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         <ContentControl x:Name="SwitcherPane" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <ContentControl x:Name="LockScreenPane" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         </Grid>
         </ContentControl>
 

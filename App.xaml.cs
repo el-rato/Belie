@@ -21,6 +21,7 @@ internal partial class App : System.Windows.Application
     private MainWindow? _main;
     private ProfileShortcutManager? _profileShortcuts;
     private WallpaperKeys? _wallpaperKeys;
+    private LockScreenService? _lockScreen;
     private WallpaperSwitcher? _switcher;
     private EventWaitHandle[] _wallpaperEvents = Array.Empty<EventWaitHandle>();
     private readonly System.Windows.Threading.DispatcherTimer _barTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
@@ -45,6 +46,8 @@ internal partial class App : System.Windows.Application
     [STAThread]
     private static void Main()
     {
+        // Before anything reads the data folder: the screensaver uses the one of the app that set it up.
+        LockScreenSystem.UseDataOfItsApp();
         // The workspace guard only waits for the top bar to end, so it skips the app entirely.
         if (TopBarProcess.RunGuard(Environment.GetCommandLineArgs().Skip(1).ToArray())) return;
         // Detached widget and wallpaper launches must never apply a pending update.
@@ -88,6 +91,28 @@ internal partial class App : System.Windows.Application
             AppPaths.EnsureDirectories();
             Logger.Init(AppPaths.LogsDir);
 
+            // Windows starts the screensaver copy of the app with /s to show it, /p to draw it in its settings, and /c or
+            // nothing to set it up. It runs on its own, beside the app, and never touches the app's single instance.
+            if (LockScreenSystem.IsScreenSaverProcess || e.Args.Any(a => a.Equals("--lock-screen", StringComparison.OrdinalIgnoreCase)))
+            {
+                var request = LockScreenSystem.IsScreenSaverProcess ? LockScreenSystem.ReadRequest(e.Args) : LockScreenSystem.ScreenSaverRequest.Show;
+                if (request == LockScreenSystem.ScreenSaverRequest.Show)
+                {
+                    ConfigureRendering(interactiveShell: true);
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    LockScreenWindow.RunScreenSaver(this);
+                    return;
+                }
+                if (request == LockScreenSystem.ScreenSaverRequest.Configure)
+                {
+                    // Its settings are a page of the app.
+                    var app = Path.ChangeExtension(Environment.ProcessPath!, ".exe");
+                    if (File.Exists(app)) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(app) { UseShellExecute = false });
+                }
+                Shutdown();
+                return;
+            }
+
             var barIndex = Array.FindIndex(e.Args, a => a.Equals(TopBarProcess.HostArgument, StringComparison.OrdinalIgnoreCase));
             if (barIndex >= 0 || e.Args.Any(a => a.Equals("--widget-host", StringComparison.OrdinalIgnoreCase)))
             {
@@ -100,6 +125,7 @@ internal partial class App : System.Windows.Application
                 var canvas = Argument(Array.FindIndex(e.Args, a => a.Equals("--canvas-file", StringComparison.OrdinalIgnoreCase)))
                     ?? (bar != null ? DesktopHosts.CanvasFileFor(bar) : DesktopCanvasProcess.DefaultFile);
                 MemoryTrim.Soon();
+                MemoryTrim.WhileLocked();
                 try { _desktopHosts = new DesktopHosts(canvas, bar ?? DesktopHosts.BarFileFor(canvas), Shutdown); }
                 catch (Exception ex) { Logger.Error("Starting the desktop host failed.", ex); Shutdown(); }
                 return;
@@ -164,6 +190,9 @@ internal partial class App : System.Windows.Application
                 catch (Exception ex) { Logger.Error("Updating profile widgets failed.", ex); }
             };
             _coordinator.Init();
+            _lockScreen = new LockScreenService(LockScreenStore.Default, () => _coordinator.CurrentMediaPath);
+            _coordinator.WallpaperChanged += (_, _) => _lockScreen.WallpaperChanged();
+            _lockScreen.Apply();
             // The bar is about to start, so its keys are left to it from the beginning.
             ReadBar(starting: true);
             _profileShortcuts = new ProfileShortcutManager(() => _coordinator.Profiles,
@@ -189,6 +218,7 @@ internal partial class App : System.Windows.Application
 
             _createMain = () => new MainWindow(_coordinator, profileStore, settingsStore, profileShortcuts: _profileShortcuts)
             {
+                LockScreen = _lockScreen,
                 OpenSwitcher = () => ChangeWallpaper(WallpaperAction.Switcher),
                 WallpaperKeysChanged = () => { _wallpaperKeys.Apply(settings); return _wallpaperKeys.Problem; }
             };
@@ -200,6 +230,8 @@ internal partial class App : System.Windows.Application
                 MemoryTrim.Soon();
             };
             MemoryTrim.Soon();
+            MemoryTrim.WhileLocked();
+            AppEfficiency.Start(() => LockScreenStore.Default.Load().EfficiencyMode);
             _tray = new TrayIconManager(
                 _coordinator.GetSnapshot,
                 OpenMainWindow,
@@ -439,12 +471,15 @@ internal partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        // Apps slowed while locked never stay slowed because Belie quit.
+        try { AppEfficiency.RestoreAll(); } catch (Exception ex) { Logger.Warn("Taking apps out of efficiency mode failed: " + ex.Message); }
         _updateTimer?.Stop(); _barTimer.Stop();
         _updateCancellation.Cancel();
         Logger.Info("Shutting down.");
         if (_profileShortcuts != null && _coordinator != null) _coordinator.StateChanged -= _profileShortcuts.Reload;
         _profileShortcuts?.Dispose();
         _wallpaperKeys?.Dispose();
+        _lockScreen?.Dispose();
         _desktopHosts?.Dispose();
         _desktopHosts = null;
         // Hand the live wallpaper over to a detached host process so it keeps playing
