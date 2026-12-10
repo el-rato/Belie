@@ -114,7 +114,18 @@ internal sealed class LockScreenView : Grid
     }
 
     private Brush Text => new SolidColorBrush(TextColor);
-    private Color TextColor => HexColor.TryParse(_settings.TextColor, out var color) ? color : Colors.White;
+    /// <summary>The color chosen for the words, or else a pale tint of the wallpaper's accent that reads over the dimmed picture.</summary>
+    private Color TextColor => HexColor.TryParse(_settings.TextColor, out var color) ? color : WallpaperInk(_accent);
+
+    /// <summary>The wallpaper's accent, lifted toward white until it reads on a dark screen, then paled a little more.</summary>
+    internal static Color WallpaperInk(Color accent, double towardWhite = .22)
+    {
+        static double Light(Color c) => (c.R * .299 + c.G * .587 + c.B * .114) / 255;
+        static Color Mix(Color c, double t) => Color.FromRgb((byte)(c.R + (255 - c.R) * t), (byte)(c.G + (255 - c.G) * t), (byte)(c.B + (255 - c.B) * t));
+        var lifted = accent;
+        for (var step = 0; step < 20 && Light(lifted) < .62; step++) lifted = Mix(lifted, .1);
+        return Mix(lifted, towardWhite);
+    }
     private Brush Soft(double opacity) => new SolidColorBrush(Color.FromArgb((byte)(opacity * 255), TextColor.R, TextColor.G, TextColor.B));
     private Brush Accent => new SolidColorBrush(_accent);
 
@@ -1387,6 +1398,8 @@ internal sealed class LockScreenView : Grid
     private void BuildWashi()
     {
         var mincho = WashiFont("Light");
+        // The words take the wallpaper's color too: the clock and the dates in it, the small words in a paler tint of it.
+        var ink = HexColor.TryParse(_settings.TextColor, out _) ? (Func<double, double, Brush>)((_, alpha) => Soft(alpha)) : InkFor(_accent);
         var shade = new LinearGradientBrush { StartPoint = new Point(0, .5), EndPoint = new Point(1, .5) };
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(150, 4, 4, 8), 0));
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(60, 4, 4, 8), .45));
@@ -1411,11 +1424,11 @@ internal sealed class LockScreenView : Grid
         // The bundled face is light already; a chosen font is asked for its light weight.
         _clock.FontFamily = _clockFont; _clock.FontWeight = _settings.ClockFont.Trim().Length > 0 ? FontWeights.Light : FontWeights.Normal;
         _clock.FontSize = Math.Clamp(_settings.ClockSize * 1.3, 100, 320);
-        _clock.Foreground = Text; _clock.Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 40, Opacity = .35, Color = Colors.Black };
-        _date.FontWeight = FontWeights.Normal; _date.FontSize = 22; _date.Foreground = Soft(.8); _date.Typography.Capitals = FontCapitals.Normal;
+        _clock.Foreground = ink(.12, 1); _clock.Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 40, Opacity = .45, Color = Colors.Black };
+        _date.FontWeight = FontWeights.Normal; _date.FontSize = 22; _date.Foreground = ink(0, .95); _date.Typography.Capitals = FontCapitals.Normal;
         _date.Margin = new Thickness(8, 0, 0, 0);
         var mark = new Rectangle { Width = 56, Height = 2, Fill = Accent, Margin = new Thickness(8, 4, 0, 16), HorizontalAlignment = HorizontalAlignment.Left };
-        _message.Foreground = Soft(.78); _message.Margin = new Thickness(8, 6, 0, 0);
+        _message.Foreground = ink(.45, .85); _message.Margin = new Thickness(8, 6, 0, 0);
         foreach (var text in new[] { _clock, _date, _message }) { text.HorizontalAlignment = HorizontalAlignment.Left; text.TextAlignment = TextAlignment.Left; }
         var time = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
         time.Children.Add(enso); time.Children.Add(_clock);
@@ -1425,7 +1438,7 @@ internal sealed class LockScreenView : Grid
         block.Margin = new Thickness(2, 0, 0, 0);
         if (_settings.ShowUser)
         {
-            _greeting.FontSize = 17; _greeting.Foreground = Soft(.62); _greeting.HorizontalAlignment = HorizontalAlignment.Left;
+            _greeting.FontSize = 17; _greeting.Foreground = ink(.4, .7); _greeting.HorizontalAlignment = HorizontalAlignment.Left;
             _greeting.Margin = new Thickness(6, 0, 0, 0);
             block.Children.Insert(0, _greeting);
         }
@@ -1454,8 +1467,8 @@ internal sealed class LockScreenView : Grid
             FontFamily = mincho, FontSize = size, Foreground = color, TextAlignment = TextAlignment.Center,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight, LineHeight = size * 1.2, HorizontalAlignment = HorizontalAlignment.Center
         };
-        _jpDate = Vertical(34, Text);
-        _jpDay = Vertical(20, Soft(.65));
+        _jpDate = Vertical(34, ink(.12, 1));
+        _jpDay = Vertical(20, ink(.3, .7));
         _jpDay.Margin = new Thickness(0, 4, 18, 0);
         var words = Row(_jpDay, _jpDate);
         words.HorizontalAlignment = HorizontalAlignment.Center;
@@ -1476,10 +1489,26 @@ internal sealed class LockScreenView : Grid
         }
         _weather.FontWeight = _battery.FontWeight = _musicTitle.FontWeight = FontWeights.Normal;
         _weather.FontSize = _battery.FontSize = _musicTitle.FontSize = 17;
-        _weather.Foreground = _battery.Foreground = _musicTitle.Foreground = Soft(.75);
+        _weather.Foreground = _battery.Foreground = _musicTitle.Foreground = ink(.45, .8);
         var status = Column(HorizontalAlignment.Left, Row(_weatherPill, _batteryPill), _musicCard);
         _musicCard.HorizontalAlignment = HorizontalAlignment.Left; _musicCard.Margin = new Thickness(0, 14, 0, 0);
         Place(status, HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(156, 90, 0, 0));
+    }
+
+    /// <summary>
+    /// Brushes in the wallpaper's color that read on the dark side of the screen: a dark accent is lifted toward white
+    /// first, then each is paled by <c>toward white</c> and given its own opacity.
+    /// </summary>
+    internal static Func<double, double, Brush> InkFor(Color accent)
+    {
+        var lifted = WallpaperInk(accent, 0);
+        return (towardWhite, alpha) =>
+        {
+            var color = WallpaperColors.Mix(lifted, Colors.White, towardWhite);
+            var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B));
+            brush.Freeze();
+            return brush;
+        };
     }
 
     /// <summary>

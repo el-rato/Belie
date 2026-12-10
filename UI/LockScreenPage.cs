@@ -89,7 +89,7 @@ internal sealed class LockScreenPage : SettingsPage<LockScreenSettings>
         Slide("Blur", "LockScreenBlur", 0, 100, 5, Math.Round(settings.Blur * 100), "%", (to, value) => to.Blur = value / 100);
         Slide("Darken", "LockScreenDim", 0, 90, 5, Math.Round(settings.Dim * 100), "%", (to, value) => to.Dim = value / 100);
         Placeholder.SetText(Color("Accent", "LockScreenAccent", settings.AccentColor, (to, value) => to.AccentColor = value, optional: true), "Wallpaper");
-        Placeholder.SetText(Color("Text", "LockScreenText", settings.TextColor, (to, value) => to.TextColor = value, optional: true), "White");
+        Placeholder.SetText(Color("Text", "LockScreenText", settings.TextColor, (to, value) => to.TextColor = value, optional: true), "Wallpaper color");
         
 
         Heading("Clock");

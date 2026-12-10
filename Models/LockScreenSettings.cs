@@ -102,7 +102,7 @@ public class LockScreenSettings
     public double Dim { get; set; } = .35;
     /// <summary>Empty takes it from the wallpaper.</summary>
     public string AccentColor { get; set; } = "";
-    /// <summary>Empty is plain white.</summary>
+    /// <summary>Empty follows the wallpaper: a pale tint of its accent.</summary>
     public string TextColor { get; set; } = "";
 
     /// <summary>Empty uses the style's own.</summary>
