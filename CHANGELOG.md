@@ -1,6 +1,6 @@
 # Belie patch notes
 
-## [Unreleased] - Washi, and a way back in
+## [5.2.2] - 2026-12-10 - Washi, and a way back in
 
 ### Added
 
