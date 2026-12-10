@@ -117,6 +117,16 @@ internal partial class MainWindow
         ShowPane(SwitcherPane, SwitcherNavButton, "/  Wallpaper switcher");
     }
 
+    internal Coordination.LockScreenService? LockScreen { get; init; }
+
+    private void ShowLockScreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryLeaveWidgetDraft()) return;
+        if (LockScreenPane.Content is LockScreenPage page) page.Reload();
+        else LockScreenPane.Content = new LockScreenPage(LockScreenStore.Default, LockScreen);
+        ShowPane(LockScreenPane, LockScreenNavButton, "/  Lock screen");
+    }
+
     private IEnumerable<string> PreviewPictures() => new[] { _coordinator.CurrentMediaPath ?? "" }
         .Concat(_coordinator.Profiles.OrderByDescending(profile => profile.Id == _coordinator.ActiveProfileId).SelectMany(WallpaperEngine.GetProfileMedia))
         .Where(path => WallpaperEngine.IsImageFile(path) && File.Exists(path)).Distinct(StringComparer.OrdinalIgnoreCase).Take(2);
@@ -141,7 +151,7 @@ internal partial class MainWindow
 
     private void ShowPane(FrameworkElement selectedPane, System.Windows.Controls.Button selectedButton, string title)
     {
-        foreach (var pane in new FrameworkElement[] { ProfilePane, LibraryPane, DashboardPane, CanvasPane, TopBarPane, WorkspacesPane, TransitionsPane, TeamPane, SwitcherPane })
+        foreach (var pane in new FrameworkElement[] { ProfilePane, LibraryPane, DashboardPane, CanvasPane, TopBarPane, WorkspacesPane, TransitionsPane, TeamPane, SwitcherPane, LockScreenPane })
             pane.Visibility = pane == selectedPane ? Visibility.Visible : Visibility.Collapsed;
         foreach (var button in NavigationButtons)
         {
@@ -173,12 +183,12 @@ internal partial class MainWindow
     }
 
     private System.Windows.Controls.Button[] MoreSections => new[]
-    { TopBarNavButton, WorkspacesNavButton, TransitionsNavButton, TeamNavButton, SwitcherNavButton };
+    { TopBarNavButton, WorkspacesNavButton, TransitionsNavButton, TeamNavButton, SwitcherNavButton, LockScreenNavButton };
 
     private void MoreNav_Click(object sender, RoutedEventArgs e) => MorePopup.IsOpen = !MorePopup.IsOpen;
 
     private System.Windows.Controls.Button[] NavigationButtons => new[]
-    { DashboardNavButton, CanvasNavButton, ProfilesNavButton, LibraryNavButton, DiscoverNavButton, TopBarNavButton, WorkspacesNavButton, TransitionsNavButton, TeamNavButton, SwitcherNavButton };
+    { DashboardNavButton, CanvasNavButton, ProfilesNavButton, LibraryNavButton, DiscoverNavButton, TopBarNavButton, WorkspacesNavButton, TransitionsNavButton, TeamNavButton, SwitcherNavButton, LockScreenNavButton };
 
     private bool? _shellCompact;
 

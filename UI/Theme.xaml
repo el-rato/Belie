@@ -448,6 +448,46 @@
         </Setter>
     </Style>
 
+    <!-- The text box's look for a password box. Named, so the lock screen's own field keeps its look. -->
+    <Style x:Key="SettingsPasswordBox" TargetType="PasswordBox">
+        <Setter Property="MinHeight" Value="{StaticResource ControlTarget}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="9,6"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="PasswordBox">
+                    <Grid>
+                    <Border x:Name="Halo" BorderBrush="{DynamicResource AccentSubtleBrush}" BorderThickness="3" CornerRadius="10" Margin="-3" Opacity="0" IsHitTestVisible="False"/>
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{StaticResource RadiusControl}">
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource TextPrimaryBrush}"/>
+                            <Setter TargetName="Halo" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style TargetType="ComboBox">
         <Setter Property="MinHeight" Value="{StaticResource ControlTarget}"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
@@ -1252,6 +1292,16 @@
                 <Path Data="M18.7 3.2v3.9h-3.9M5.3 20.8v-3.9h3.9" Style="{StaticResource IconLine}"/>
                 <Ellipse Canvas.Left="9.4" Canvas.Top="9.4" Width="5.2" Height="5.2" Style="{StaticResource IconFill}"/>
                 <Ellipse Canvas.Left="9.4" Canvas.Top="9.4" Width="5.2" Height="5.2" Style="{StaticResource IconLine}"/>
+            </Canvas>
+        </Viewbox>
+    </ControlTemplate>
+    <ControlTemplate x:Key="Icon.Lock" TargetType="Control">
+        <Viewbox Width="17" Height="17" SnapsToDevicePixels="True">
+            <Canvas Width="24" Height="24">
+                <Path Data="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" Style="{StaticResource IconLine}"/>
+                <Path Data="M5.5 12.2c0-1 .8-1.7 1.7-1.7h9.6c1 0 1.7.8 1.7 1.7v6.6c0 1-.8 1.7-1.7 1.7H7.2c-1 0-1.7-.8-1.7-1.7z" Style="{StaticResource IconFill}"/>
+                <Path Data="M5.5 12.2c0-1 .8-1.7 1.7-1.7h9.6c1 0 1.7.8 1.7 1.7v6.6c0 1-.8 1.7-1.7 1.7H7.2c-1 0-1.7-.8-1.7-1.7z" Style="{StaticResource IconLine}"/>
+                <Path Data="M12 14.4v2.2" Style="{StaticResource IconLine}"/>
             </Canvas>
         </Viewbox>
     </ControlTemplate>
