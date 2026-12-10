@@ -1,5 +1,13 @@
 # Belie patch notes
 
+## [5.2.3] - 2026-12-10 - Words in your wallpaper's color
+
+### Changed
+
+- **The lock screen's words take your wallpaper's color.** Every style now writes the clock, the date and the rest in a pale tint of the wallpaper's accent, lifted toward white so it always reads over the picture. Washi uses the color at full strength for its clock and its Japanese date. A text color you pick on the lock screen's settings still wins.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.2.2] - 2026-12-10 - Washi, and a way back in
 
 ### Added
