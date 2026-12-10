@@ -82,21 +82,44 @@ internal sealed class LockScreenService : IDisposable
     public void WallpaperChanged() { _soon.Stop(); _soon.Start(); }
 
     /// <summary>Shows the lock screen now, as the screensaver, so that Windows asks for the password afterwards when it should.</summary>
-    public void ShowNow()
+    public async void ShowNow()
     {
         var settings = _store.Load();
         if (!settings.Enabled) { Preview(); return; }
+        await CatchUpAsync();
         LockScreenSystem.StartScreenSaver();
     }
 
     /// <summary>Shows the lock screen full size in this process, without locking anything.</summary>
-    public void Preview()
+    public async void Preview()
     {
         try
         {
+            await CatchUpAsync();
             UI.LockScreenWindow.ShowAll(_store.Load(), _store.LoadState(), secure: false, _ => { });
         }
         catch (Exception ex) { Logger.Error("Previewing the lock screen failed.", ex); }
+    }
+
+    /// <summary>
+    /// A wallpaper change still waiting to be written down for the lock screen is written now, so it opens on the
+    /// wallpaper there is rather than the one before. Only the picture and its colors: the weather keeps what it has.
+    /// </summary>
+    internal async Task CatchUpAsync()
+    {
+        var wallpaper = _wallpaper();
+        var described = wallpaper + "|" + (File.Exists(wallpaper) ? File.GetLastWriteTimeUtc(wallpaper).Ticks : 0);
+        if (!_soon.IsEnabled && !_updating && described == _describedFor) return;
+        try
+        {
+            // An update already under way finishes first; it may be for an older wallpaper, which is then written over.
+            for (var waited = 0; _updating && waited < 3000; waited += 50) await Task.Delay(50);
+            _soon.Stop();
+            await UpdateAsync(quick: true);
+            // The rest (the weather, Windows' own lock picture) follows a moment later, as it would have.
+            WallpaperChanged();
+        }
+        catch (Exception ex) { Logger.Warn("The lock screen could not catch up with the wallpaper: " + ex.Message); }
     }
 
     private void ApplyKeys(LockScreenSettings settings)
@@ -114,7 +137,8 @@ internal sealed class LockScreenService : IDisposable
     }
 
     /// <summary>Writes down what the screensaver shows, and gives Windows its lock screen picture when that changed.</summary>
-    internal async Task UpdateAsync()
+    /// <param name="quick">Only the picture and its colors, with the weather as last read, and not Windows' own lock picture.</param>
+    internal async Task UpdateAsync(bool quick = false)
     {
         if (_updating) { WallpaperChanged(); return; }
         _updating = true;
@@ -134,7 +158,7 @@ internal sealed class LockScreenService : IDisposable
             var state = new LockScreenState { Wallpaper = _described.Wallpaper, Still = _described.Still, Accent = _described.Accent, Secure = Secure(settings) };
             if (settings.ShowWeather)
             {
-                if (_weatherFor != settings.WeatherPlace || DateTime.UtcNow - _weatherAt > TimeSpan.FromMinutes(15))
+                if (!quick && (_weatherFor != settings.WeatherPlace || DateTime.UtcNow - _weatherAt > TimeSpan.FromMinutes(15)))
                 {
                     _weatherLine = await WeatherLineAsync(settings.WeatherPlace);
                     _weatherFor = settings.WeatherPlace; _weatherAt = DateTime.UtcNow;
@@ -142,8 +166,10 @@ internal sealed class LockScreenService : IDisposable
                 state.Weather = _weatherLine;
             }
             _store.SaveState(state);
+            if (quick) return;
 
-            var wanted = string.Join("|", wallpaper, settings.Background, settings.Blur, settings.Dim, settings.AccentColor, state.Accent, screen);
+            // The file's time is part of it: a wallpaper written over in place is a new picture.
+            var wanted = string.Join("|", described, settings.Background, settings.Blur, settings.Dim, settings.AccentColor, state.Accent, screen);
             if (!settings.Enabled || !settings.WindowsLockImage || wallpaper.Length == 0 || wanted == _windowsImageFor) return;
             var accent = HexColor.TryParse(settings.AccentColor, out var chosen) ? chosen : HexColor.TryParse(state.Accent, out var found) ? found : (System.Windows.Media.Color?)null;
             var source = WallpaperEngine.IsVideoFile(wallpaper) && File.Exists(state.Still) ? state.Still : wallpaper;

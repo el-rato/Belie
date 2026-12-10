@@ -5,6 +5,8 @@ using WallpaperProfiles.Engine;
 using WallpaperProfiles.Models;
 using Button = System.Windows.Controls.Button;
 using Color = System.Windows.Media.Color;
+using FontFamily = System.Windows.Media.FontFamily;
+using TextBox = System.Windows.Controls.TextBox;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using Orientation = System.Windows.Controls.Orientation;
 
@@ -60,13 +62,71 @@ internal sealed class OwnPasswordDialog : Window
         if (first.Length < OwnPasswords.Shortest) { _problem.Text = $"Use at least {OwnPasswords.Shortest} characters."; return; }
         if (!OwnPasswords.Same(first, second)) { _problem.Text = "The two don't match."; _second.Clear(); _second.Focus(); return; }
         _made = OwnPasswords.Make(first);
-        DialogResult = true;
+        _first.Clear(); _second.Clear();
+        var (code, hash) = RecoveryCodes.Make();
+        _recovery = hash;
+        Content = CodePanel(code, () => DialogResult = true);
     }
 
-    /// <summary>The new password's hash, or null when cancelled.</summary>
-    public static OwnPassword? Ask(Window? owner)
+    private OwnPassword? _recovery;
+
+    /// <summary>The recovery code, shown this once, with a way to copy it.</summary>
+    private static StackPanel CodePanel(string code, Action done)
+    {
+        var body = new StackPanel { Margin = new Thickness(22, 16, 22, 20) };
+        var heading = new TextBlock { Text = "Your recovery code", FontSize = 17, FontWeight = FontWeights.SemiBold };
+        var about = new TextBlock
+        {
+            Text = "If you forget the password, choose \"Forgot password?\" on the lock screen and type this. It works once, and Belie won't show it again, so write it down or keep it somewhere safe off this computer.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 6, 0, 14)
+        };
+        about.SetResourceReference(StyleProperty, "HintText");
+        var shown = new TextBox
+        {
+            Text = code, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 22, HorizontalContentAlignment = HorizontalAlignment.Center,
+            Padding = new Thickness(8, 10, 8, 10), BorderThickness = new Thickness(1)
+        };
+        shown.SetResourceReference(BackgroundProperty, "SurfaceBrush");
+        shown.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(shown, "RecoveryCode");
+        var copy = new Button { Content = "Copy", MinWidth = 84, Padding = new Thickness(12, 6, 12, 6) };
+        var ok = new Button { Content = "I've saved it", IsDefault = true, MinWidth = 84, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
+        foreach (var button in new[] { copy, ok }) button.SetResourceReference(StyleProperty, "PillButton");
+        copy.Click += (_, _) =>
+        {
+            try { System.Windows.Clipboard.SetText(code); copy.Content = "Copied"; }
+            catch (System.Runtime.InteropServices.ExternalException) { copy.Content = "Try again"; }
+        };
+        ok.Click += (_, _) => done();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        buttons.Children.Add(copy); buttons.Children.Add(ok);
+        body.Children.Add(heading); body.Children.Add(about); body.Children.Add(shown); body.Children.Add(buttons);
+        body.Loaded += (_, _) => ok.Focus();
+        return body;
+    }
+
+    /// <summary>The new password's hash and its recovery code's, or null when cancelled.</summary>
+    public static (OwnPassword Password, OwnPassword Recovery)? Ask(Window? owner)
     {
         var dialog = new OwnPasswordDialog(owner);
-        return dialog.ShowDialog() == true ? dialog._made : null;
+        return dialog.ShowDialog() == true && dialog._made != null && dialog._recovery != null ? (dialog._made, dialog._recovery) : null;
+    }
+
+    /// <summary>Makes a new recovery code on its own and shows it once. Returns its hash to keep.</summary>
+    public static OwnPassword NewCode(Window? owner)
+    {
+        var (code, hash) = RecoveryCodes.Make();
+        var dialog = new Window
+        {
+            Title = "Recovery code", Owner = owner, WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            SizeToContent = SizeToContent.Height, Width = 380, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false
+        };
+        dialog.SetResourceReference(BackgroundProperty, "SurfaceRaisedBrush");
+        dialog.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
+        dialog.SourceInitialized += (_, _) => UiAppearance.UpdateFrame(dialog);
+        dialog.Content = CodePanel(code, () => dialog.Close());
+        // Closing it any way at all keeps the new code: it has been shown, and the old one is already replaced.
+        dialog.ShowDialog();
+        return hash;
     }
 }

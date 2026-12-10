@@ -119,11 +119,72 @@ internal sealed class LockScreenWindow : Window
     /// <summary>How long the lock screen waits, with nobody there, before it goes dark.</summary>
     internal static TimeSpan DarkAfter { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>Where <see cref="ForgetOwnPassword"/> writes, so tests can use a folder of their own.</summary>
+    internal static Persistence.LockScreenStore Store { get; set; } = Persistence.LockScreenStore.Default;
+
+    /// <summary>
+    /// The recovery code was used: the forgotten password and the code are removed, so the next lock asks for the Windows
+    /// password, or none, until a new one is set.
+    /// </summary>
+    internal static void ForgetOwnPassword()
+    {
+        try
+        {
+            var saved = Store.Load();
+            saved.OwnPassword = null;
+            saved.RecoveryCode = null;
+            Store.Save(saved);
+            Logger.Info("The recovery code was used; Belie's own password was removed.");
+        }
+        catch (Exception ex) { Logger.Warn("The forgotten password could not be removed: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Watches what the app writes down for the lock screen and hands on each new version, once writing has settled.
+    /// The app writes it whenever the wallpaper changes. Null when it cannot be watched.
+    /// </summary>
+    internal static IDisposable? FollowWallpaper(string stateFile, Func<bool> wanted, Action<LockScreenState> changed)
+    {
+        try
+        {
+            var folder = Path.GetDirectoryName(stateFile)!;
+            Directory.CreateDirectory(folder);
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            var settle = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(400) };
+            settle.Tick += (_, _) =>
+            {
+                settle.Stop();
+                if (!wanted()) return;
+                try { changed(new LockScreenStore(folder).LoadState()); }
+                catch (Exception ex) { Logger.Warn("The lock screen could not read the new wallpaper: " + ex.Message); }
+            };
+            // The file is written by replacing it, which shows up as a rename, a new file or a change depending on the disk.
+            var watcher = new FileSystemWatcher(folder, Path.GetFileName(stateFile)) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+            void Soon() => dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+            watcher.Changed += (_, _) => Soon();
+            watcher.Created += (_, _) => Soon();
+            watcher.Renamed += (_, _) => Soon();
+            watcher.EnableRaisingEvents = true;
+            return new Following(watcher, settle);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("The lock screen cannot follow wallpaper changes: " + ex.Message);
+            return null;
+        }
+    }
+
+    private sealed class Following(FileSystemWatcher watcher, System.Windows.Threading.DispatcherTimer settle) : IDisposable
+    {
+        public void Dispose() { watcher.Dispose(); settle.Stop(); }
+    }
+
     public static IReadOnlyList<Window> ShowAll(LockScreenSettings settings, LockScreenState state, bool secure, Action<bool> closed, bool asksPassword = false)
     {
         var windows = new List<LockScreenWindow>();
         LockScreenView? main = null;
         KeyboardGuard? guard = null;
+        IDisposable? following = null;
         var leaving = false;
         var idle = new System.Windows.Threading.DispatcherTimer { Interval = DarkAfter };
         // Belie's other processes give back their memory while this is up.
@@ -144,6 +205,7 @@ internal sealed class LockScreenWindow : Window
             if (leaving) return;
             leaving = true;
             guard?.Dispose(); guard = null;
+            following?.Dispose(); following = null;
             idle.Stop();
             var left = windows.Count;
             foreach (var window in windows)
@@ -192,11 +254,14 @@ internal sealed class LockScreenWindow : Window
         }
         foreach (var screen in WinForms.Screen.AllScreens.OrderByDescending(screen => screen.Primary))
         {
-            var view = new LockScreenView(screen.Primary ? settings : quiet, state, live: true, secure, asksPassword && screen.Primary, backgroundOnly: !screen.Primary);
+            // Each screen keeps its own copy, as each changes its picture on its own when the wallpaper does.
+            var own = new LockScreenState { Wallpaper = state.Wallpaper, Still = state.Still, Accent = state.Accent, Weather = state.Weather, Secure = state.Secure };
+            var view = new LockScreenView(screen.Primary ? settings : quiet, own, live: true, secure, asksPassword && screen.Primary, backgroundOnly: !screen.Primary);
             if (screen.Primary)
             {
                 main = view;
                 view.Unlocked += () => Dismiss(false);
+                view.Recovered += ForgetOwnPassword;
                 // The other screens come into focus along with the main one.
                 view.Unlocking += () => { foreach (var other in views) if (other != view) other.RevealBackground(); };
                 view.HandOver += () => Dismiss(true);
@@ -211,6 +276,9 @@ internal sealed class LockScreenWindow : Window
         // The Windows key, Alt+Tab and the like would bring up the taskbar or Start over the screen. They are held back
         // always, and count as someone coming back, like any other key.
         guard = KeyboardGuard.Start(() => windows.FirstOrDefault()?.KeyHeld());
+        // A slideshow or a profile change goes on while the screen is up; the screen follows it, so you never come back
+        // to an older picture than the desktop has.
+        following = FollowWallpaper(Store.StateFile, () => !leaving, now => { foreach (var view in views) _ = view.ChangeWallpaperAsync(now); });
         windows.FirstOrDefault()?.Activate();
         if (settings.GoDark) idle.Start();
         return windows;

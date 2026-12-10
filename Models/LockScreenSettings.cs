@@ -45,7 +45,9 @@ public enum LockStyle
     /// <summary>A grid of rounded tiles: clock, calendar, weather, battery, music, you and the password.</summary>
     Bento,
     /// <summary>The wallpaper left sharp, a manga-title clock, the date written down the side and a speech bubble.</summary>
-    Anime
+    Anime,
+    /// <summary>Minimal and Japanese over the wallpaper: a thin Mincho clock in a brush circle, the date down the side and a seal.</summary>
+    Washi
 }
 
 /// <summary>A password set in Belie, kept only as a salted PBKDF2 hash.</summary>
@@ -80,6 +82,8 @@ public class LockScreenSettings
     public bool? HasPassword { get; set; }
     /// <summary>A password set in Belie for its own screen, used instead of the Windows one. Null uses the Windows password.</summary>
     public OwnPassword? OwnPassword { get; set; }
+    /// <summary>The hash of a one-time code that gets back in when <see cref="OwnPassword"/> is forgotten. Null when none was made.</summary>
+    public OwnPassword? RecoveryCode { get; set; }
 
     public LockStyle Style { get; set; } = LockStyle.Hyprlock;
     /// <summary>Your Windows account picture and a greeting.</summary>

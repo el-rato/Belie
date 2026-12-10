@@ -1,5 +1,18 @@
 # Belie patch notes
 
+## [Unreleased] - Washi, and a way back in
+
+### Added
+
+- **Washi, a minimal Japanese lock screen style.** A thin Mincho clock inside a brush circle, the date written down the right edge with a small seal, and everything else in one column on the left. It leaves your wallpaper almost sharp and takes its accent color from it. The Mincho is a cut-down Noto Serif JP that ships with Belie, so it looks the same on every PC.
+- **A recovery code for the Belie password.** Setting a password now shows a code once, to write down. On the lock screen, **Forgot password?** takes the code instead, removes the password and lets you in. Like the password, only a salted hash of it is kept. A new code can be made at any time on the **Locking** tab.
+- **About Belie,** in Settings: the version, where to get help, and the credits.
+
+### Fixed
+
+- **The lock screen no longer shows the wallpaper before the current one.** Locking right after a change shows the new wallpaper, and a slideshow or profile change while you are away fades in on the lock screen too.
+- **The Windows lock screen picture** now updates when a wallpaper is replaced under the same file name.
+
 ## [5.2.0] - 2026-12-10 - A lock screen of your own
 
 ### Added
