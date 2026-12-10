@@ -1,6 +1,6 @@
 # Belie patch notes
 
-## [Unreleased] - Washi, and a way back in
+## [5.2.2] - 2026-12-10 - Washi, and a way back in
 
 ### Added
 
@@ -12,6 +12,8 @@
 
 - **The lock screen no longer shows the wallpaper before the current one.** Locking right after a change shows the new wallpaper, and a slideshow or profile change while you are away fades in on the lock screen too.
 - **The Windows lock screen picture** now updates when a wallpaper is replaced under the same file name.
+
+Read these notes offline at **Settings → App updates → What’s new**.
 
 ## [5.2.0] - 2026-12-10 - A lock screen of your own
 
