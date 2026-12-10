@@ -71,7 +71,7 @@ public class LockScreenTests
             {
                 var view = new LockScreenView(new LockScreenSettings(), new LockScreenState(), live: false, secure: false, asksPassword: true);
                 var window = new Window { Content = view, Width = 960, Height = 540, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
-                Show(window);
+                window.Show();
                 Pump();
                 Assert.False(view.AskingPassword);
                 // With a password to type, the field asks for it from the start.
@@ -123,35 +123,6 @@ public class LockScreenTests
     private static void MouseUp(UIElement element) => element.RaiseEvent(
         new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseUpEvent });
 
-    // WPF lays windows out and raises Loaded only when it draws, and a build machine without a screen never draws.
-    // Shown windows are laid out by hand, and Loaded is raised for them if WPF has not done it by then.
-    [ThreadStatic] private static List<(Window Window, DateTime Shown)>? _shown;
-    [ThreadStatic] private static HashSet<FrameworkElement>? _loadedByHand;
-
-    private static void Show(Window window)
-    {
-        window.Show();
-        window.UpdateLayout();
-        (_shown ??= new()).Add((window, DateTime.UtcNow));
-    }
-
-    private static void Settle()
-    {
-        if (_shown == null) return;
-        _shown.RemoveAll(shown => PresentationSource.FromVisual(shown.Window) == null);
-        foreach (var (window, shown) in _shown)
-        {
-            window.UpdateLayout();
-            // Long enough that WPF would have raised it already on a machine that draws.
-            if (window.Content is FrameworkElement content && !content.IsLoaded && DateTime.UtcNow - shown > TimeSpan.FromMilliseconds(250)
-                && (_loadedByHand ??= new()).Add(content))
-            {
-                content.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
-                window.UpdateLayout();
-            }
-        }
-    }
-
     private static void Pump(int milliseconds = 600)
     {
         var until = DateTime.UtcNow.AddMilliseconds(milliseconds);
@@ -160,7 +131,6 @@ public class LockScreenTests
             var frame = new DispatcherFrame();
             Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
             Dispatcher.PushFrame(frame);
-            Settle();
             Thread.Sleep(20);
         }
     }
@@ -326,7 +296,7 @@ public class LockScreenTests
                 var state = new LockScreenState { Wallpaper = wallpaper, Accent = accent, Weather = "☀  21°  Lisbon" };
                 var view = new LockScreenView(settings, state, live: false, secure: true, asksPassword: asks);
                 var window = new Window { Content = view, Width = 1280, Height = 720, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
-                Show(window);
+                window.Show();
                 Pump(3000);
                 if (asks) { view.ShowPassword(); if (Environment.GetEnvironmentVariable("BELIE_LOCK_TYPED") != "0") Descendants(view).OfType<PasswordBox>().Single().Password = "hunter2"; Pump(600); }
                 var texts = Descendants(view).OfType<TextBlock>().Select(text => text.Text).ToList();
@@ -399,7 +369,7 @@ public class LockScreenTests
                 var settings = new LockScreenSettings { Style = LockStyle.Anime, ShowNowPlaying = false, Mode = LockMode.BeliePassword, HasPassword = true };
                 var view = new LockScreenView(settings, new LockScreenState(), live: true, secure: false, asksPassword: true);
                 var window = new Window { Content = view, Width = 960, Height = 540, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
-                Show(window);
+                window.Show();
                 Pump(1500);
                 Assert.Equal(0, view.PetalsBlown);
                 view.ShowPassword();
@@ -476,7 +446,7 @@ public class LockScreenTests
                 var settings = new LockScreenSettings { Style = style, ShowNowPlaying = false, ShowWeather = false, Background = LockBackground.Live };
                 var view = new LockScreenView(settings, new LockScreenState(), live: true, secure: false);
                 var window = new Window { Content = view, Width = 1920, Height = 1080, Left = -30000, Top = -30000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
-                Show(window);
+                window.Show();
                 Pump(2500);
                 Assert.True(view.Animating > 0);
                 Assert.True(view.Ticking);
@@ -517,7 +487,7 @@ public class LockScreenTests
                 var settings = new LockScreenSettings { Mode = LockMode.BeliePassword, HasPassword = false, OwnPassword = OwnPasswords.Make(secret) };
                 var view = new LockScreenView(settings, new LockScreenState(), live: false, secure: false, asksPassword: true);
                 var window = new Window { Content = view, Width = 960, Height = 540, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
-                Show(window);
+                window.Show();
                 Pump();
                 Assert.DoesNotContain(Descendants(view).OfType<System.Windows.Controls.Button>(), button => Equals(button.Content, "Use Windows sign-in"));
                 var unlocked = false; var handedOver = false;
@@ -645,7 +615,7 @@ public class LockScreenTests
                 store.Save(new LockScreenSettings { HasPassword = true, Previous = new ScreenSaverBackup { TimeOut = "600" } });
                 var page = new LockScreenPage(store, service: null);
                 var window = new Window { Content = page, Width = 900, Height = 700, Left = -20000, Top = -20000, ShowInTaskbar = false, ShowActivated = false };
-                Show(window);
+                window.Show();
                 var blur = Descendants(page).OfType<Slider>().First(slider => System.Windows.Automation.AutomationProperties.GetAutomationId(slider) == "LockScreenBlur");
                 blur.Value = 20;
                 var cards = Descendants(page).OfType<Border>().Where(border => System.Windows.Automation.AutomationProperties.GetAutomationId(border).StartsWith("LockScreenStyle")).ToList();

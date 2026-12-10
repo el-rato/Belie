@@ -156,8 +156,10 @@ public sealed partial class LibraryWindowTests
                 if (app != null)
                 {
                     foreach (var main in app.Windows.OfType<MainWindow>()) main.ChooseDraftAction = () => DraftChoice.Discard;
+                    // Closed by hand rather than shutting the app down: once an Application has shut down, WPF creates
+                    // no more windows in this process, so every window test that ran after this one would fail.
+                    foreach (var window in app.Windows.Cast<Window>().ToList()) window.Close();
                 }
-                app?.Shutdown();
                 Directory.Delete(dir, recursive: true);
             }
         }) { IsBackground = true };
