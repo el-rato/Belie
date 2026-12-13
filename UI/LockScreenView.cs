@@ -58,7 +58,7 @@ internal sealed class LockScreenView : Grid
 
     // The password field.
     private readonly PasswordBox _password = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(0), PasswordChar = '●', VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(0) };
-    private readonly Border _field = new();
+    private readonly GlowBorder _field = new();
     private readonly TextBlock _placeholder = new() { IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _verdict = new() { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 17, Margin = new Thickness(0, 14, 0, 0), Opacity = .85, MinHeight = 24, TextAlignment = TextAlignment.Center };
     private readonly DropShadowEffect _glow = new() { ShadowDepth = 0, BlurRadius = 26, Opacity = .35 };
@@ -99,13 +99,34 @@ internal sealed class LockScreenView : Grid
         Loaded += async (_, _) =>
         {
             Fit();
-            if (!_backgroundOnly && _scene.Children.Count == 0) { Build(); Refresh(); _tick.Tick += (_, _) => Refresh(); _tick.Start(); }
-            if (_live) Enter();
-            await ShowBackgroundAsync();
+            if (!_backgroundOnly && _scene.Children.Count == 0) { Build(); Refresh(); _tick.Tick += (_, _) => Refresh(); if (!_resting) _tick.Start(); }
+            if (_live && !Recolor) Enter();
+            try { await ShowBackgroundAsync(); }
+            finally { _ready.TrySetResult(); }
         };
         Unloaded += (_, _) => { _tick.Stop(); _quiet.Stop(); _password.Clear(); _music?.Dispose(); _music = null; };
         SizeChanged += (_, _) => Fit();
     }
+
+    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Done once it is laid out and its background is drawn, so it can be faded in over an older one.</summary>
+    internal Task Ready => _ready.Task;
+
+    /// <summary>
+    /// Made to take over from a screen already up, in a new accent: it appears in place, without the way in, so it can
+    /// fade in over the old one.
+    /// </summary>
+    internal bool Recolor { get; init; }
+
+    /// <summary>The color everything is drawn in.</summary>
+    internal Color AccentShown => _accent;
+
+    /// <summary>Whether someone is using the password field, when the screen must not be swapped for a new one.</summary>
+    internal bool Busy => _active || _checking || _waiting || _unlocking;
+
+    /// <summary>Carries the wrong tries over from the screen this replaces, so a new color does not mean more guesses.</summary>
+    internal void TakeOver(LockScreenView old) { _wrong = old._wrong; _lockouts = old._lockouts; }
 
     private void Fit()
     {
@@ -341,15 +362,128 @@ internal sealed class LockScreenView : Grid
         art.Clip = new RectangleGeometry(new Rect(0, 0, 54, 54), 12, 12);
         var note = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 22, Foreground = Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var artGrid = new Grid(); artGrid.Children.Add(note); artGrid.Children.Add(_art); art.Child = artGrid;
+        var icon = MusicControls(art);
         var words = Column(HorizontalAlignment.Left, _musicTitle, _musicArtist);
         _musicTitle.HorizontalAlignment = _musicArtist.HorizontalAlignment = HorizontalAlignment.Left;
         words.VerticalAlignment = VerticalAlignment.Center;
         return new Border
         {
-            Child = Row(art, words), CornerRadius = new CornerRadius(20), Padding = new Thickness(12, 12, 26, 12),
+            Child = Row(icon, words), CornerRadius = new CornerRadius(20), Padding = new Thickness(12, 12, 26, 12),
             Background = new SolidColorBrush(Color.FromArgb(110, 14, 15, 20)), BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)), BorderThickness = new Thickness(1),
             Visibility = Visibility.Collapsed
         };
+    }
+
+    private const string PlayGlyph = "\uE768", PauseGlyph = "\uE769";
+    private readonly List<TextBlock> _playPause = new();
+    private bool _musicPlaying;
+
+    /// <summary>Whether the music controls show, for tests.</summary>
+    internal bool MusicControlsShown => _musicControls.Any(controls => controls.Visibility == Visibility.Visible);
+    private readonly List<FrameworkElement> _musicControls = new();
+
+    /// <summary>
+    /// The music icon, which grows sideways into controls while the pointer is on it: previous, play or pause, and next,
+    /// in a pill in the style's accent. It stays inside the card or tile, over the words next to the icon.
+    /// </summary>
+    private FrameworkElement MusicControls(Border art)
+    {
+        var holder = new Grid { HorizontalAlignment = art.HorizontalAlignment, VerticalAlignment = art.VerticalAlignment, Margin = art.Margin, Background = Brushes.Transparent };
+        // Over the words beside it, not under them.
+        System.Windows.Controls.Panel.SetZIndex(holder, 1);
+        art.Margin = new Thickness(0);
+        art.HorizontalAlignment = HorizontalAlignment.Stretch; art.VerticalAlignment = VerticalAlignment.Stretch;
+        holder.Children.Add(art);
+        // The icon dims a little, so the controls read as belonging to it.
+        var shade = new Border { CornerRadius = art.CornerRadius, Background = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)), Opacity = 0, IsHitTestVisible = false };
+        holder.Children.Add(shade);
+        TextBlock Glyph(string glyph, double size) => new()
+        {
+            Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = size, Foreground = Text,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        Border Button(TextBlock glyph, double size, string name, PlaybackCommand command, bool main = false)
+        {
+            var idle = main ? Accent : Brushes.Transparent;
+            var button = new Border
+            {
+                Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Background = idle, Child = glyph,
+                Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(2, 0, 2, 0)
+            };
+            if (main) glyph.Foreground = new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.Black, .78));
+            System.Windows.Automation.AutomationProperties.SetName(button, name);
+            button.MouseEnter += (_, _) => button.Background = main ? new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.White, .25)) : new SolidColorBrush(Color.FromArgb(50, 255, 255, 255));
+            button.MouseLeave += (_, _) => button.Background = idle;
+            button.MouseLeftButtonUp += async (_, e) => { e.Handled = true; await PlaybackAsync(command); };
+            return button;
+        }
+        var toggle = Glyph(_musicPlaying ? PauseGlyph : PlayGlyph, 15);
+        _playPause.Add(toggle);
+        var pill = new Border
+        {
+            Child = Row(Button(Glyph("\uE892", 13), 30, "Previous", PlaybackCommand.Previous), Button(toggle, 36, "Play or pause", PlaybackCommand.Toggle, main: true), Button(Glyph("\uE893", 13), 30, "Next", PlaybackCommand.Next)),
+            CornerRadius = new CornerRadius(23), Padding = new Thickness(5),
+            Background = new SolidColorBrush(Color.FromArgb(240, 18, 19, 24)), BorderBrush = new SolidColorBrush(Color.FromArgb(110, _accent.R, _accent.G, _accent.B)), BorderThickness = new Thickness(1),
+            Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 18, Opacity = .45, Color = Colors.Black },
+            // Starts where the icon starts and reaches past it to the right, over the title.
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, -120, 0), Visibility = Visibility.Collapsed, Opacity = 0
+        };
+        holder.Children.Add(pill);
+        _musicControls.Add(pill);
+        // It grows out of the icon.
+        var grow = new ScaleTransform(1, 1, 0, 0);
+        pill.RenderTransform = grow;
+        pill.SizeChanged += (_, _) => grow.CenterY = pill.ActualHeight / 2;
+        var hide = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        void Show(bool show)
+        {
+            hide.Stop();
+            if (show == (pill.Visibility == Visibility.Visible && pill.Opacity > 0)) return;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var time = TimeSpan.FromMilliseconds(show ? 170 : 140);
+            pill.Visibility = Visibility.Visible;
+            var fade = new DoubleAnimation(show ? 1 : 0, time) { EasingFunction = ease };
+            if (!show) fade.Completed += (_, _) => { if (!holder.IsMouseOver) pill.Visibility = Visibility.Collapsed; };
+            pill.BeginAnimation(OpacityProperty, fade);
+            shade.BeginAnimation(OpacityProperty, new DoubleAnimation(show ? 1 : 0, time));
+            var width = new DoubleAnimation(show ? .45 : 1, show ? 1 : .6, time) { EasingFunction = ease };
+            grow.BeginAnimation(ScaleTransform.ScaleXProperty, width);
+        }
+        hide.Tick += (_, _) => { hide.Stop(); if (!holder.IsMouseOver) Show(false); };
+        holder.MouseEnter += (_, _) => Show(true);
+        holder.MouseLeave += (_, _) => { hide.Stop(); hide.Start(); };
+        _showMusicControls.Add(Show);
+        return holder;
+    }
+
+    private readonly List<Action<bool>> _showMusicControls = new();
+
+    /// <summary>Brings the music controls up as if the pointer were on the icon, for tests.</summary>
+    internal void HoverMusic(bool on) { foreach (var show in _showMusicControls) show(on); }
+
+    /// <summary>Plays, pauses or skips the music from the lock screen, and lets the player be heard over the silence.</summary>
+    private async Task PlaybackAsync(PlaybackCommand command)
+    {
+        if (!_live || _music == null) return;
+        try
+        {
+            LockMedia.TakenOver = true;
+            if (_music.AppId is { } app) LockSound.Current?.Allow(app);
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            if (!await _music.SendAsync(command, TimeSpan.Zero, cancel.Token)) return;
+            // Shown at once; the player confirms a moment later.
+            if (command == PlaybackCommand.Toggle) ShowPlaying(!_musicPlaying);
+            await Task.Delay(450);
+            await InfoAsync();
+        }
+        catch (Exception ex) { Logger.Warn("The lock screen could not control the music: " + ex.Message); }
+    }
+
+    private void ShowPlaying(bool playing)
+    {
+        _musicPlaying = playing;
+        foreach (var glyph in _playPause) glyph.Text = playing ? PauseGlyph : PlayGlyph;
     }
 
     /// <summary>The picture inside the turning ring, or the first letter of the name when Windows has no picture.</summary>
@@ -378,8 +512,8 @@ internal sealed class LockScreenView : Grid
         if (picture == null)
             grid.Children.Add(new TextBlock { Text = PersonName()[..1].ToUpper(CultureInfo.CurrentCulture), FontFamily = _clockFont, FontSize = size * .38, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(16, 17, 22)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         grid.Children.Add(new Ellipse { Stroke = _ring, StrokeThickness = 3.5 });
-        grid.Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 30, Opacity = .45, Color = _accent };
-        return grid;
+        // The ring turns all the time, so its glow is drawn from a picture rather than worked out again every frame.
+        return new GlowBox(grid, new DropShadowEffect { ShadowDepth = 0, BlurRadius = 30, Opacity = .45, Color = _accent });
     }
 
     private void BuildField()
@@ -429,7 +563,7 @@ internal sealed class LockScreenView : Grid
                 // A slim square box, as under a big word.
                 _field.Width = 340; _field.Height = 46; _field.Padding = new Thickness(16, 0, 16, 0);
                 _field.Background = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0));
-                _field.Effect = _glow;
+                _field.Glow = _glow;
                 break;
             case FieldKind.Underline:
                 _field.Width = 340; _field.Height = 50; _field.Padding = new Thickness(6, 0, 6, 0);
@@ -439,7 +573,7 @@ internal sealed class LockScreenView : Grid
                 _field.Width = 410; _field.Height = 60; _field.CornerRadius = new CornerRadius(6); _field.Padding = new Thickness(24, 0, 24, 0);
                 _field.Background = new SolidColorBrush(Color.FromArgb(150, 10, 4, 22));
                 _glow.BlurRadius = 42;
-                _field.Effect = _glow;
+                _field.Glow = _glow;
                 break;
             case FieldKind.Bubble:
                 // A white speech bubble with dark writing, as in a manga panel.
@@ -448,12 +582,12 @@ internal sealed class LockScreenView : Grid
                 _placeholder.Foreground = new SolidColorBrush(Color.FromRgb(0x6A, 0x6A, 0x78));
                 // The cursor in the accent made dark, so it shows on white.
                 _caret.Fill = new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.Black, .35));
-                _field.Effect = _glow;
+                _field.Glow = _glow;
                 break;
             default:
                 _field.Width = 380; _field.Height = 62; _field.CornerRadius = new CornerRadius(31); _field.Padding = new Thickness(28, 0, 28, 0);
                 _field.Background = new SolidColorBrush(Color.FromArgb(120, 12, 13, 18));
-                _field.Effect = _glow;
+                _field.Glow = _glow;
                 break;
         }
         Shape(active: false);
@@ -568,18 +702,12 @@ internal sealed class LockScreenView : Grid
         int length;
         using (var typed = _password.SecurePassword) length = Math.Min(typed.Length, MostDots);
         var shown = TypedDots;
-        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = .55 };
         if (length != shown) Gust(length > shown ? 1 : -1);
         for (; shown < length; shown++)
         {
             var dot = Dot();
-            var grow = new ScaleTransform(0, 0, dot.Width / 2, dot.Height / 2);
-            dot.RenderTransform = grow;
             _dots.Children.Insert(_dots.Children.Count - 2 - _leaving, dot);
-            var pop = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease };
-            grow.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
-            grow.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
-            dot.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+            Arrive(dot);
         }
         for (; shown > length; shown--)
         {
@@ -604,21 +732,322 @@ internal sealed class LockScreenView : Grid
         if (length == 0) { _dots.Children.RemoveRange(0, _dots.Children.Count - 2); _leaving = 0; }
     }
 
-    /// <summary>One typed character, in the style's shape.</summary>
+    /// <summary>One typed character, in the style's own shape: each style types in its own way.</summary>
     private FrameworkElement Dot()
     {
         const double size = 12;
-        FrameworkElement dot = Kind switch
+        TextBlock Glyph(string text, double fontSize, Brush fill, double width, FontFamily font) => new()
         {
-            FieldKind.Pill or FieldKind.Underline => new Ellipse { Width = size, Height = size, Fill = Text },
-            FieldKind.Neon => new Rectangle { Width = size, Height = size, Fill = Accent, Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 0, Color = _accent, Opacity = .9 } },
-            FieldKind.Box => new Rectangle { Width = size, Height = size, Fill = Accent },
-            FieldKind.Bubble => new Ellipse { Width = size, Height = size, Fill = new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.Black, .55)) },
-            _ => new Rectangle { Width = size - 2, Height = size - 2, Fill = Text }
+            Text = text, FontSize = fontSize, Foreground = fill, FontFamily = font, Width = width, Height = fontSize * 1.3,
+            TextAlignment = TextAlignment.Center, FontWeight = FontWeights.Bold
         };
-        dot.Margin = new Thickness(4, 0, 4, 0);
+        var margin = new Thickness(4, 0, 4, 0);
+        FrameworkElement dot;
+        switch (_settings.Style)
+        {
+            case LockStyle.Stacked:
+                // Tall bars, like the stacked digits.
+                dot = new Rectangle { Width = 5, Height = 24, RadiusX = 1, RadiusY = 1, Fill = Accent };
+                margin = new Thickness(3, 0, 3, 0);
+                break;
+            case LockStyle.Glass:
+                // Frosted beads with a bright rim.
+                dot = new Ellipse { Width = 14, Height = 14, Fill = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), Stroke = Text, StrokeThickness = 1.5 };
+                break;
+            case LockStyle.Terminal:
+                // A shell echoes asterisks.
+                dot = Glyph("*", 22, Text, 14, _textFont);
+                margin = new Thickness(0);
+                break;
+            case LockStyle.Wordmark:
+                dot = new Rectangle { Width = size, Height = size, Fill = Accent };
+                break;
+            case LockStyle.Analog:
+                // The ticks of a clock face.
+                dot = new Rectangle { Width = 3, Height = 18, RadiusX = 1.5, RadiusY = 1.5, Fill = Text };
+                margin = new Thickness(5, 0, 5, 0);
+                break;
+            case LockStyle.Neon:
+                dot = new Rectangle { Width = size, Height = size, Fill = Accent, Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 0, Color = _accent, Opacity = .9 } };
+                break;
+            case LockStyle.Minimal:
+                // Barely there.
+                dot = new Ellipse { Width = 7, Height = 7, Fill = Text };
+                margin = new Thickness(5, 0, 5, 0);
+                break;
+            case LockStyle.Bento:
+                // Little tiles, like the grid.
+                dot = new Rectangle { Width = size, Height = size, RadiusX = 3.5, RadiusY = 3.5, Fill = Accent };
+                margin = new Thickness(3, 0, 3, 0);
+                break;
+            case LockStyle.Anime:
+                // Stars in the speech bubble.
+                dot = Glyph("★", 20, new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.Black, .45)), 20, new FontFamily("Segoe UI Symbol, Segoe UI"));
+                margin = new Thickness(1, 0, 1, 0);
+                break;
+            case LockStyle.Washi:
+                // A drop of ink from a brush, never quite round and never the same twice.
+                dot = InkDrop();
+                // A hand never spaces them evenly or keeps them quite on the line.
+                var lift = (_brush.NextDouble() - .5) * 4;
+                margin = new Thickness(2.5 + _brush.NextDouble() * 3, lift, 2.5 + _brush.NextDouble() * 3, -lift);
+                break;
+            default:
+                dot = new Ellipse { Width = size, Height = size, Fill = Text };
+                break;
+        }
+        dot.Margin = margin;
         dot.VerticalAlignment = VerticalAlignment.Center;
         return dot;
+    }
+
+    private readonly Random _brush = new();
+
+    /// <summary>
+    /// One part of an ink drop and how it comes onto the paper: grown from <see cref="From"/>, starting
+    /// <see cref="After"/> ms in and taking <see cref="Over"/> ms, from <see cref="Start"/> of its size, ending at
+    /// <see cref="Settle"/> opacity once dry. A drop pressed <see cref="Twice"/> swells in two goes; a bleed spreads
+    /// faster one way than the other, by <see cref="StretchX"/> and <see cref="StretchY"/>.
+    /// </summary>
+    private sealed record InkPart(string Kind, Point From, int After, int Over, double Start, double Settle, bool Twice = false, double StretchX = 1, double StretchY = 1);
+
+    /// <summary>
+    /// A drop of ink as a brush leaves it on washi. Every drop is its own: how big, which way the brush came in and how
+    /// long its point is, how heavy the ink, whether it pooled at the rim as it dried, how far the wet edge soaks out
+    /// and which way, whether the paper's fibres draw it out in fine threads, and whether a speck flew off.
+    /// </summary>
+    private Canvas InkDrop()
+    {
+        const double width = 15, height = 13;
+        double Any(double from, double to) => from + _brush.NextDouble() * (to - from);
+        var ink = TextColor;
+        Color At(double alpha) => Color.FromArgb((byte)Math.Round(255 * Math.Clamp(alpha, 0, 1)), ink.R, ink.G, ink.B);
+        Geometry Blot(double across, double down, double rough, Point middle, double tail = 0, double entry = 0, double turn = 0, int points = 14)
+        {
+            // A closed curve through points at uneven distances around the middle, drawn out to a point at the entry.
+            var start = _brush.NextDouble() * Math.PI * 2;
+            var around = Enumerable.Range(0, points).Select(i =>
+            {
+                var angle = start + i * Math.PI * 2 / points;
+                var off = Math.IEEERemainder(angle - entry, Math.PI * 2);
+                var reach = 1 + (_brush.NextDouble() * 2 - 1) * rough + tail * Math.Exp(-off * off / .12);
+                var (x, y) = (Math.Cos(angle) * across * reach, Math.Sin(angle) * down * reach);
+                return new Point(middle.X + x * Math.Cos(turn) - y * Math.Sin(turn), middle.Y + x * Math.Sin(turn) + y * Math.Cos(turn));
+            }).ToArray();
+            var figure = new PathFigure { StartPoint = around[0], IsClosed = true, IsFilled = true };
+            for (var i = 0; i < points; i++)
+            {
+                Point P(int k) => around[(k + points) % points];
+                var (before, from, to, after) = (P(i - 1), P(i), P(i + 1), P(i + 2));
+                figure.Segments.Add(new BezierSegment(
+                    new Point(from.X + (to.X - before.X) / 6, from.Y + (to.Y - before.Y) / 6),
+                    new Point(to.X - (after.X - from.X) / 6, to.Y - (after.Y - from.Y) / 6), to, true));
+            }
+            var blot = new PathGeometry { Figures = { figure } };
+            blot.Freeze();
+            return blot;
+        }
+        System.Windows.Shapes.Path Part(Geometry shape, Brush fill, InkPart how) => new() { Data = shape, Fill = fill, Tag = how };
+
+        var size = Any(.68, 1.35);
+        var middle = new Point(width / 2 + Any(-1, 1.5), height / 2 + Any(-1, 1.5));
+        // Mostly from the upper left, as a hand writes, but the brush wanders.
+        var entry = -2.3 + Any(-.8, .8);
+        var round = _brush.NextDouble() < .2;
+        var tail = round ? Any(.05, .3) : Any(.55, 1.9);
+        var squash = Any(.75, 1.15);
+        var heavy = Any(.78, 1);
+        var radius = 4.4 * size;
+
+        // The wet edge, soaking out further one way than the other, and pale.
+        var reach = Any(1.4, 2.5);
+        var drift = new Point(middle.X + Any(-2.2, 2.2), middle.Y + Any(-2, 2));
+        var wet = Part(Blot(radius * reach, radius * reach * squash, Any(.28, .5), drift, tail * .4, entry, points: 22),
+            new RadialGradientBrush { GradientStops = { new GradientStop(At(heavy * Any(.38, .55)), 0), new GradientStop(At(heavy * .3), .5), new GradientStop(At(.08), .85), new GradientStop(At(0), 1) } },
+            new InkPart("bleed", drift, (int)Any(30, 160), (int)Any(700, 2200), Any(.3, .55), Any(.4, .75), StretchX: Any(.65, 1.35), StretchY: Any(.65, 1.35)));
+
+        // The body: densest where the brush pressed, or pooled at the rim where the ink dried from the middle out.
+        var pooled = _brush.NextDouble() < .3;
+        var body = new RadialGradientBrush
+        {
+            Center = new Point(.5 - Math.Cos(entry) * .1, .5 - Math.Sin(entry) * .1), RadiusX = .6, RadiusY = .6,
+            GradientOrigin = new Point(.5 - Math.Cos(entry) * Any(.08, .18), .5 - Math.Sin(entry) * Any(.08, .18))
+        };
+        if (pooled) { body.GradientStops.Add(new GradientStop(At(heavy * .6), 0)); body.GradientStops.Add(new GradientStop(At(heavy), .78)); body.GradientStops.Add(new GradientStop(At(heavy * .55), 1)); }
+        else { body.GradientStops.Add(new GradientStop(At(heavy), 0)); body.GradientStops.Add(new GradientStop(At(heavy * .9), .55)); body.GradientStops.Add(new GradientStop(At(heavy * .42), 1)); }
+        var drop = Part(Blot(radius, radius * squash, Any(.05, .2), middle, tail, entry), body,
+            new InkPart("drop", middle, 0, (int)Any(130, 420), Any(.15, .45), Any(.8, .97), Twice: _brush.NextDouble() < .25));
+
+        // A canvas, which lets the wet edge and threads run past the drop's own space as ink runs past a line.
+        var grid = new Canvas { Width = width, Height = height, RenderTransformOrigin = new Point(.5, .5) };
+        grid.Children.Add(wet);
+        grid.Children.Add(drop);
+
+        // Sometimes the paper's fibres draw the ink out in fine threads, away from where the brush came in.
+        if (_brush.NextDouble() < .45)
+            for (var thread = 1 + _brush.Next(3); thread > 0; thread--)
+            {
+                var way = entry + Math.PI + Any(-1.6, 1.6);
+                var length = Any(3, 7) * size;
+                var from = new Point(middle.X + Math.Cos(way) * radius * .8, middle.Y + Math.Sin(way) * radius * .8 * squash);
+                var along = new Point(from.X + Math.Cos(way) * length / 2, from.Y + Math.Sin(way) * length / 2);
+                grid.Children.Add(Part(Blot(length / 2, Any(.35, .8), .25, along, turn: way, points: 10), new SolidColorBrush(At(heavy * Any(.22, .4))),
+                    new InkPart("thread", from, (int)Any(180, 600), (int)Any(600, 1500), 0, Any(.6, 1))));
+            }
+        // And now and then a speck flies off the brush.
+        if (_brush.NextDouble() < .35)
+            for (var speck = 1 + _brush.Next(2); speck > 0; speck--)
+            {
+                var way = entry + Math.PI + Any(-1.2, 1.2);
+                var away = radius + Any(3, 7);
+                var r = Any(.6, 1.5);
+                var at = new Point(middle.X + Math.Cos(way) * away, middle.Y + Math.Sin(way) * away * .8);
+                grid.Children.Add(Part(Blot(r, r * Any(.7, 1), .2, at), new SolidColorBrush(At(heavy * Any(.6, .9))),
+                    new InkPart("speck", at, (int)Any(40, 220), 50, 1, 1)));
+            }
+        return grid;
+    }
+
+    /// <summary>How a typed character comes in, which differs from style to style as much as its shape does.</summary>
+    private void Arrive(FrameworkElement dot)
+    {
+        var (width, height) = (dot.Width, dot.Height);
+        var grow = new ScaleTransform(1, 1, width / 2, height / 2);
+        dot.RenderTransform = grow;
+        void Scale(double from, int ms, IEasingFunction ease, bool x = true, bool y = true)
+        {
+            var animation = new DoubleAnimation(from, 1, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease };
+            if (x) grow.BeginAnimation(ScaleTransform.ScaleXProperty, animation);
+            if (y) grow.BeginAnimation(ScaleTransform.ScaleYProperty, animation);
+        }
+        void Fade(int ms, double to = 1) => dot.BeginAnimation(OpacityProperty, new DoubleAnimation(0, to, TimeSpan.FromMilliseconds(ms)));
+        var outCubic = new CubicEase { EasingMode = EasingMode.EaseOut };
+        switch (_settings.Style)
+        {
+            case LockStyle.Terminal:
+                // There at once, as a terminal prints.
+                break;
+            case LockStyle.Stacked:
+                // Rises from the line, like a bar on a meter.
+                grow.CenterY = height;
+                Scale(0, 170, outCubic, x: false);
+                break;
+            case LockStyle.Glass:
+                // Condenses out of the glass.
+                Scale(.55, 320, new SineEase { EasingMode = EasingMode.EaseOut });
+                Fade(320);
+                break;
+            case LockStyle.Wordmark:
+                // Stamped in from the left, like a letter being set.
+                grow.CenterX = 0;
+                Scale(0, 130, outCubic, y: false);
+                break;
+            case LockStyle.Analog:
+                // Ticks over with a little spring, like a second hand.
+                Scale(0, 260, new ElasticEase { EasingMode = EasingMode.EaseOut, Oscillations = 1, Springiness = 4 }, x: false);
+                break;
+            case LockStyle.Neon:
+                // Flickers on like a tube.
+                dot.BeginAnimation(OpacityProperty, new DoubleAnimationUsingKeyFrames
+                {
+                    KeyFrames =
+                    {
+                        new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)),
+                        new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(40))),
+                        new DiscreteDoubleKeyFrame(.15, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(90))),
+                        new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140))),
+                        new DiscreteDoubleKeyFrame(.45, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(180))),
+                        new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(230)))
+                    }
+                });
+                break;
+            case LockStyle.Minimal:
+                // Simply appears, softly.
+                Fade(280);
+                break;
+            case LockStyle.Bento:
+                // Drops into place with a bounce.
+                Scale(0, 260, new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = .9 });
+                break;
+            case LockStyle.Anime:
+                // Slams in, as an effect in a manga panel.
+                Scale(2.2, 160, outCubic);
+                Fade(90);
+                break;
+            case LockStyle.Washi:
+                // Each part of the drop comes onto the paper in its own time, as InkDrop chose: the drop opens out
+                // (in two goes if the brush pressed twice), the wet edge creeps on unevenly and dries paler, fibres
+                // draw out threads, and specks land.
+                foreach (var part in ((System.Windows.Controls.Panel)dot).Children.OfType<FrameworkElement>())
+                {
+                    if (part.Tag is not InkPart how) continue;
+                    var spread = new ScaleTransform(1, 1, how.From.X, how.From.Y);
+                    part.RenderTransform = spread;
+                    TimeSpan Ms(double ms) => TimeSpan.FromMilliseconds(ms);
+                    var after = Ms(how.After);
+                    switch (how.Kind)
+                    {
+                        case "drop":
+                        {
+                            var open = new DoubleAnimationUsingKeyFrames { BeginTime = after };
+                            open.KeyFrames.Add(new DiscreteDoubleKeyFrame(how.Start, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+                            if (how.Twice)
+                            {
+                                open.KeyFrames.Add(new EasingDoubleKeyFrame(.7, KeyTime.FromTimeSpan(Ms(how.Over * .45)), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+                                open.KeyFrames.Add(new LinearDoubleKeyFrame(.72, KeyTime.FromTimeSpan(Ms(how.Over * .45 + 110))));
+                            }
+                            open.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromTimeSpan(Ms(how.Over + (how.Twice ? 110 : 0))), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+                            spread.BeginAnimation(ScaleTransform.ScaleXProperty, open);
+                            spread.BeginAnimation(ScaleTransform.ScaleYProperty, open);
+                            // Wet ink is darkest; it dries a little paler.
+                            part.BeginAnimation(OpacityProperty, new DoubleAnimationUsingKeyFrames
+                            {
+                                KeyFrames =
+                                {
+                                    new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)),
+                                    new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(Ms(60))),
+                                    new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(Ms(how.Over + 200))),
+                                    new EasingDoubleKeyFrame(how.Settle, KeyTime.FromTimeSpan(Ms(how.Over + 2600)), new SineEase())
+                                }
+                            });
+                            break;
+                        }
+                        case "bleed":
+                        {
+                            var soak = new CubicEase { EasingMode = EasingMode.EaseOut };
+                            spread.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(how.Start, 1, Ms(how.Over * how.StretchX)) { BeginTime = after, EasingFunction = soak });
+                            spread.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(how.Start, 1, Ms(how.Over * how.StretchY)) { BeginTime = after, EasingFunction = soak });
+                            part.Opacity = 0;
+                            part.BeginAnimation(OpacityProperty, new DoubleAnimationUsingKeyFrames
+                            {
+                                BeginTime = after,
+                                KeyFrames =
+                                {
+                                    new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)),
+                                    new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(Ms(160))),
+                                    new EasingDoubleKeyFrame(how.Settle, KeyTime.FromTimeSpan(Ms(how.Over + 900)), new SineEase())
+                                }
+                            });
+                            break;
+                        }
+                        case "thread":
+                            spread.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, Ms(how.Over)) { BeginTime = after, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                            spread.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0, 1, Ms(how.Over)) { BeginTime = after, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                            part.Opacity = 0;
+                            part.BeginAnimation(OpacityProperty, new DoubleAnimation(0, how.Settle, Ms(how.Over)) { BeginTime = after });
+                            break;
+                        default:
+                            part.Opacity = 0;
+                            part.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Ms(how.Over)) { BeginTime = after });
+                            break;
+                    }
+                }
+                break;
+            default:
+                Scale(0, 190, new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = .55 });
+                Fade(120);
+                break;
+        }
     }
 
     /// <summary>The drawn cursor breathes in and out rather than blinking hard.</summary>
@@ -701,10 +1130,13 @@ internal sealed class LockScreenView : Grid
         }
         _minutes.Foreground = _ring;
         _minutes.Margin = new Thickness(0, -size * .04, 0, 0);
+        // The minutes are in the turning colors, so their shadow is drawn from a picture.
+        var shadow = (DropShadowEffect)_minutes.Effect;
+        _minutes.Effect = null;
         _date.FontSize = 30; _greeting.FontSize = 26;
         foreach (var text in new[] { _date, _greeting, _message }) { text.HorizontalAlignment = HorizontalAlignment.Left; text.TextAlignment = TextAlignment.Left; }
         var line = new Rectangle { Width = 90, Height = 4, RadiusX = 2, RadiusY = 2, Fill = _ring, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 26, 0, 22) };
-        var column = Column(HorizontalAlignment.Left, _hours, _minutes, line, _date);
+        var column = Column(HorizontalAlignment.Left, _hours, new GlowBox(_minutes, shadow), line, _date);
         _date.Margin = new Thickness(4, 0, 0, 0);
         if (_settings.ShowUser)
         {
@@ -740,12 +1172,13 @@ internal sealed class LockScreenView : Grid
         var field = FieldBlock(HorizontalAlignment.Center);
         field.Margin = new Thickness(0, 30, 0, 0);
         card.Children.Add(field);
-        var glass = new Border
+        var glass = new GlowBorder
         {
             Child = card, Width = 560, CornerRadius = new CornerRadius(34), Padding = new Thickness(40, 42, 40, 30),
             Background = new LinearGradientBrush(Color.FromArgb(46, 255, 255, 255), Color.FromArgb(18, 255, 255, 255), 90),
             BorderBrush = new LinearGradientBrush(Color.FromArgb(90, 255, 255, 255), Color.FromArgb(20, 255, 255, 255), 90), BorderThickness = new Thickness(1.2),
-            Effect = new DropShadowEffect { ShadowDepth = 18, BlurRadius = 70, Opacity = .35, Color = Colors.Black, Direction = 270 }
+            // Its shadow is drawn from a picture: the card holds things that move, which would have it worked out every frame.
+            Glow = new DropShadowEffect { ShadowDepth = 18, BlurRadius = 70, Opacity = .35, Color = Colors.Black, Direction = 270 }
         };
         Place(glass, HorizontalAlignment.Center, VerticalAlignment.Center, new Thickness(0, 0, 0, 30));
         Place(_musicCard, HorizontalAlignment.Center, VerticalAlignment.Bottom, new Thickness(0, 0, 0, 46));
@@ -874,7 +1307,8 @@ internal sealed class LockScreenView : Grid
         grid.Children.Add(new System.Windows.Shapes.Path { Data = squares, Fill = new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.Black, .62)), RenderTransform = new TranslateTransform(depth, depth) });
         grid.Children.Add(new System.Windows.Shapes.Path { Data = squares, Fill = face });
         var glow = new DropShadowEffect { BlurRadius = 46, ShadowDepth = 0, Opacity = .6, Color = _accent };
-        grid.Effect = glow;
+        // The glow breathes all the time, so it is drawn from a picture rather than worked out again every frame.
+        var glowing = new GlowBox(grid, glow);
         if (_live)
         {
             // The word wipes in from the left behind a soft edge, then its glow breathes slowly.
@@ -888,13 +1322,15 @@ internal sealed class LockScreenView : Grid
             var begin = TimeSpan.FromMilliseconds(320);
             edge.BeginAnimation(GradientStop.OffsetProperty, new DoubleAnimation(-.15, 1, sweep) { BeginTime = begin, EasingFunction = ease });
             var reveal = new DoubleAnimation(0, 1.15, sweep) { BeginTime = begin, EasingFunction = ease };
-            reveal.Completed += (_, _) => grid.OpacityMask = null;
+            // The picture of the glow is made again once the whole word shows.
+            reveal.Completed += (_, _) => { grid.OpacityMask = null; glowing.Remake(); };
             fade.BeginAnimation(GradientStop.OffsetProperty, reveal);
             Endless(glow, DropShadowEffect.OpacityProperty, new DoubleAnimation(.35, .75, TimeSpan.FromSeconds(3.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase(), BeginTime = TimeSpan.FromSeconds(1.4) });
         }
-        return grid;
+        return glowing;
     }
     private RotateTransform? _hourHand, _minuteHand, _secondHand;
+    private GlowBox? _faceGlow;
 
     /// <summary>A clock face with hands, the digits small beneath it.</summary>
     private void BuildAnalog()
@@ -916,10 +1352,12 @@ internal sealed class LockScreenView : Grid
         Rectangle Hand(double length, double width, Brush color, out RotateTransform turn)
         {
             turn = new RotateTransform(0, width / 2, length);
-            var hand = new Rectangle { Width = width, Height = length + 18, RadiusX = width / 2, RadiusY = width / 2, Fill = color, RenderTransform = turn };
-            Canvas.SetLeft(hand, middle - width / 2); Canvas.SetTop(hand, middle - length);
-            hand.Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = .5, Color = Colors.Black };
-            face.Children.Add(hand);
+            var hand = new Rectangle { Width = width, Height = length + 18, RadiusX = width / 2, RadiusY = width / 2, Fill = color };
+            // The ring around the face turns, which would have a real shadow worked out again every frame: the hand's
+            // shadow is a picture, and turns with it.
+            var shadowed = new GlowBox(hand, new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = .5, Color = Colors.Black }) { RenderTransform = turn };
+            Canvas.SetLeft(shadowed, middle - width / 2); Canvas.SetTop(shadowed, middle - length);
+            face.Children.Add(shadowed);
             return hand;
         }
         Hand(112, 10, Text, out var hours); _hourHand = hours;
@@ -928,11 +1366,12 @@ internal sealed class LockScreenView : Grid
         var pin = new Ellipse { Width = 18, Height = 18, Fill = Accent, Stroke = Text, StrokeThickness = 2 };
         Canvas.SetLeft(pin, middle - 9); Canvas.SetTop(pin, middle - 9);
         face.Children.Add(pin);
-        face.Effect = new DropShadowEffect { BlurRadius = 50, ShadowDepth = 0, Opacity = .35, Color = _accent };
+        // The ring turns and the hands move, so the face's glow is drawn from a picture, made again each minute.
+        _faceGlow = new GlowBox(face, new DropShadowEffect { BlurRadius = 50, ShadowDepth = 0, Opacity = .35, Color = _accent });
 
         _clock.FontSize = 34; _clock.FontWeight = FontWeights.Normal; _clock.Foreground = Soft(.75); _clock.Effect = null;
         _clock.Margin = new Thickness(0, 2, 0, 0); _date.Margin = new Thickness(0, 24, 0, 0);
-        var column = Column(HorizontalAlignment.Center, face, _date, _clock);
+        var column = Column(HorizontalAlignment.Center, _faceGlow, _date, _clock);
         if (_settings.ShowUser)
         {
             var avatar = Avatar(56);
@@ -976,8 +1415,8 @@ internal sealed class LockScreenView : Grid
             Canvas.SetTop(bar, 120 + band * 21);
             sun.Children.Add(bar);
         }
-        var sunGlow = new Grid { Effect = new DropShadowEffect { BlurRadius = 80, ShadowDepth = 0, Color = second, Opacity = .9 } };
-        sunGlow.Children.Add(sun);
+        // The grid breathing below it would have a real glow worked out every frame: the sun glows from a picture.
+        var sunGlow = new GlowBox(sun, new DropShadowEffect { BlurRadius = 80, ShadowDepth = 0, Color = second, Opacity = .9 });
         Canvas.SetLeft(sunGlow, width / 2 - 210); Canvas.SetTop(sunGlow, 0);
         land.Children.Add(sunGlow);
         var grid = new Canvas { Width = width, Height = depth };
@@ -996,9 +1435,12 @@ internal sealed class LockScreenView : Grid
         fade.GradientStops.Add(new GradientStop(Color.FromArgb(255, 0, 0, 0), .5));
         grid.OpacityMask = fade;
         grid.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 0, Color = _accent, Opacity = .9 };
-        land.Children.Add(grid);
+        // The grid breathes all the time and covers the whole width, so its glow is drawn from a picture.
+        var glowing = new GlowBox(grid, (DropShadowEffect)grid.Effect);
+        grid.Effect = null;
+        land.Children.Add(glowing);
         if (_live)
-            Endless(grid, OpacityProperty, new DoubleAnimation(.75, 1, TimeSpan.FromSeconds(2.6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
+            Endless(glowing, OpacityProperty, new DoubleAnimation(.75, 1, TimeSpan.FromSeconds(2.6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
         var horizon = new Viewbox { Child = land, Stretch = Stretch.Fill, Height = DesignHeight * .46, IsHitTestVisible = false };
         Place(horizon, HorizontalAlignment.Stretch, VerticalAlignment.Bottom, new Thickness(0), enters: false);
 
@@ -1112,7 +1554,7 @@ internal sealed class LockScreenView : Grid
         art.Child = artGrid;
         _musicTitle.FontSize = 17; _musicArtist.FontSize = 14;
         foreach (var text in new[] { _musicTitle, _musicArtist }) { text.MaxWidth = 180; text.HorizontalAlignment = HorizontalAlignment.Left; }
-        Tile(Column(HorizontalAlignment.Left, art, _musicTitle, _musicArtist), 2, 3);
+        Tile(Column(HorizontalAlignment.Left, MusicControls(art), _musicTitle, _musicArtist), 2, 3);
 
         _infoShown = () =>
         {
@@ -1200,7 +1642,8 @@ internal sealed class LockScreenView : Grid
         var fade = new RadialGradientBrush { Center = new Point(0, 1), GradientOrigin = new Point(0, 1), RadiusX = .75, RadiusY = 1.1 };
         fade.GradientStops.Add(new GradientStop(Colors.Black, 0));
         fade.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
-        _back.Children.Add(new Rectangle { Fill = tone, OpacityMask = fade, Opacity = .32, IsHitTestVisible = false });
+        // Kept as a picture: it never changes, and the petals falling over it would have it drawn again dot by dot.
+        _back.Children.Add(new Rectangle { Fill = tone, OpacityMask = fade, Opacity = .32, IsHitTestVisible = false, CacheMode = new BitmapCache() });
         _back.Children.Add(Petals());
 
         // The clock: heavy, slanted, with a dark copy and an accent copy set behind it.
@@ -1255,7 +1698,8 @@ internal sealed class LockScreenView : Grid
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight, LineHeight = fontSize * 1.12, VerticalAlignment = VerticalAlignment.Top
         };
         _jpDate = Vertical(60, new LinearGradientBrush(TextColor, WallpaperColors.Mix(TextColor, _accent, .65), 90));
-        _jpDate.Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 24, Color = _accent, Opacity = .8 };
+        // Petals fall behind it all the time, so its glow is drawn from a picture.
+        var jpGlow = new GlowBox(_jpDate, new DropShadowEffect { ShadowDepth = 0, BlurRadius = 24, Color = _accent, Opacity = .8 });
         _jpDay = Vertical(30, Accent);
         _jpDay.Margin = new Thickness(0, 8, 18, 0);
         var line = new Rectangle { Width = 3, Fill = _ring, RadiusX = 1.5, RadiusY = 1.5, Margin = new Thickness(18, 10, 0, 10) };
@@ -1263,8 +1707,8 @@ internal sealed class LockScreenView : Grid
         side.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         side.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         side.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(_jpDate, 1); Grid.SetColumn(line, 2);
-        side.Children.Add(_jpDay); side.Children.Add(_jpDate); side.Children.Add(line);
+        Grid.SetColumn(jpGlow, 1); Grid.SetColumn(line, 2);
+        side.Children.Add(_jpDay); side.Children.Add(jpGlow); side.Children.Add(line);
         Place(side, HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, 90, 110, 0));
 
         Place(StatusPills(), HorizontalAlignment.Right, VerticalAlignment.Bottom, new Thickness(0, 0, 52, 52));
@@ -1583,6 +2027,7 @@ internal sealed class LockScreenView : Grid
             _hourHand.Angle = (now.Hour % 12 + now.Minute / 60d) * 30;
             _minuteHand!.Angle = (now.Minute + now.Second / 60d) * 6;
             _secondHand!.Angle = now.Second * 6;
+            if (now.Second == 0) _faceGlow?.Remake();
         }
         foreach (var echo in _clockEchoes) echo.Text = _clock.Text;
         if (_jpDate != null) _jpDate.Text = string.Join("\n", JapaneseDate(now).ToCharArray());
@@ -1628,6 +2073,7 @@ internal sealed class LockScreenView : Grid
             _musicTitle.Text = _settings.Style == LockStyle.Terminal ? playing.Title + (playing.Artist.Length > 0 ? " — " + playing.Artist : "") : playing.Title;
             _musicArtist.Text = playing.Artist;
             _art.Source = playing.Artwork;
+            ShowPlaying(playing.IsPlaying);
             _musicCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex) { Logger.Warn("The lock screen could not read what is playing: " + ex.Message); }
@@ -1665,13 +2111,25 @@ internal sealed class LockScreenView : Grid
         var still = WallpaperEngine.IsLiveFile(path) && File.Exists(_state.Still) ? _state.Still : path;
         var blur = BackgroundBlur();
         // Opening, the sharp wallpaper blurs over, the way hyprlock fades its blur in.
-        var opening = _live && blur > .01;
+        var opening = _live && blur > .01 && !Recolor;
         var drawn = await Task.Run(() => (Blurred: Cached(still, settings, accent, size, blur), Sharp: opening ? Cached(still, settings, accent, size, 0) : null));
         if (drawn.Blurred == null) return;
         _background.Source = drawn.Blurred;
         if (!_live) return;
         _sharp.Source = drawn.Sharp;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        if (Recolor)
+        {
+            // Taking over from a screen already up: the picture is simply there, and keeps breathing.
+            if (_settings.Background != LockBackground.Live) return;
+            var resting = new ScaleTransform(1, 1);
+            _back.RenderTransformOrigin = new Point(.5, .5);
+            _back.RenderTransform = resting;
+            var breathing = new DoubleAnimation(1, 1.07, TimeSpan.FromSeconds(40)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() };
+            Endless(resting, ScaleTransform.ScaleXProperty, breathing);
+            Endless(resting, ScaleTransform.ScaleYProperty, breathing);
+            return;
+        }
         _background.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(opening ? 1100 : 450)) { EasingFunction = ease, BeginTime = TimeSpan.FromMilliseconds(opening ? 150 : 0) });
         var zoom = new ScaleTransform(1.07, 1.07);
         _back.RenderTransformOrigin = new Point(.5, .5);
@@ -1697,7 +2155,8 @@ internal sealed class LockScreenView : Grid
 
     /// <summary>
     /// The desktop got a new wallpaper while the screen is up, from a slideshow or a profile: the new one fades in behind
-    /// the clock, so the screen never shows an older picture than the desktop. The colors stay as they opened.
+    /// the clock, so the screen never shows an older picture than the desktop. A new accent is a new screen, which
+    /// <see cref="LockScreenWindow.ShowAll"/> fades in over this one.
     /// </summary>
     public async Task ChangeWallpaperAsync(LockScreenState state)
     {
@@ -1824,7 +2283,7 @@ internal sealed class LockScreenView : Grid
         // The same wash and shade that the still pictures get.
         _back.Children.Insert(3, new Rectangle { Fill = new LinearGradientBrush(Color.FromArgb(0, _accent.R, _accent.G, _accent.B), Color.FromArgb(46, _accent.R, _accent.G, _accent.B), 90) });
         _back.Children.Insert(4, new Rectangle { Fill = new SolidColorBrush(Color.FromArgb((byte)(Math.Clamp(_settings.Dim, 0, .95) * 255), 6, 7, 10)) });
-        video.Play();
+        if (!_resting) video.Play();
     }
 
     // ---------------------------------------------------------------- the password
@@ -1889,50 +2348,70 @@ internal sealed class LockScreenView : Grid
     private bool _unlocking;
 
     /// <summary>
-    /// The way out once the password is right. The field lights up in the accent, its border spinning once, and the
-    /// dots gather into a check mark. Then everything on the screen grows, blurs and fades, while the blurred background
-    /// comes into focus as the wallpaper, so the desktop appears as if the screen were lifted off it.
+    /// The way out once the password is right, in the style's own manner. The field lights up in the accent and the
+    /// typed characters leave as the style has them leave, a check mark taking their place. Then the screen goes: most
+    /// styles grow, blur and fade while the blurred background comes into focus as the wallpaper, but a terminal
+    /// switches off like an old monitor, neon glitches out, Stacked lifts up and away, and so on.
     /// </summary>
     private async Task PlayUnlockAsync()
     {
+        var style = _settings.Style;
         var bright = WallpaperColors.Mix(_accent, Colors.White, .35);
         Gust(1, 5);
         var outEase = new CubicEase { EasingMode = EasingMode.EaseOut };
         var inEase = new CubicEase { EasingMode = EasingMode.EaseIn };
-        Duration Ms(double ms) => TimeSpan.FromMilliseconds(ms);
+        var calm = style is LockStyle.Terminal or LockStyle.Minimal;
 
-        // The border turns to the accent alone, bright to deep, and spins once, quickly.
-        var lit = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        lit.GradientStops.Add(new GradientStop(Colors.White, 0));
-        lit.GradientStops.Add(new GradientStop(bright, .35));
-        lit.GradientStops.Add(new GradientStop(_accent, 1));
-        var spin = new RotateTransform(0, .5, .5);
-        lit.RelativeTransform = spin;
-        spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 540, Ms(900)) { EasingFunction = outEase });
-        _field.BorderBrush = lit;
-        _field.BorderThickness = new Thickness(Math.Max(2.5, _field.BorderThickness.Left + 1));
+        // The border turns to the accent alone, bright to deep, and spins once, quickly: in a calm style it simply lights.
+        if (calm) _field.BorderBrush = new SolidColorBrush(bright);
+        else
+        {
+            var lit = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            lit.GradientStops.Add(new GradientStop(Colors.White, 0));
+            lit.GradientStops.Add(new GradientStop(bright, .35));
+            lit.GradientStops.Add(new GradientStop(_accent, 1));
+            var spin = new RotateTransform(0, .5, .5);
+            lit.RelativeTransform = spin;
+            spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 540, Ms(900)) { EasingFunction = outEase });
+            _field.BorderBrush = lit;
+            // A line stays a line: only the box styles grow a thicker border all round.
+            _field.BorderThickness = Kind == FieldKind.Underline ? new Thickness(0, 0, 0, Math.Max(2.5, _field.BorderThickness.Bottom + 1))
+                : new Thickness(Math.Max(2.5, _field.BorderThickness.Left + 1));
+        }
         // And it fills with a soft wash of the accent, which fades again.
         var wash = new SolidColorBrush(Color.FromArgb(0, bright.R, bright.G, bright.B));
-        var under = _field.Background;
         var fill = new Grid();
-        if (_field.Child is UIElement content) { _field.Child = null; fill.Children.Add(new Border { Background = wash, CornerRadius = _field.CornerRadius, Margin = new Thickness(-_field.Padding.Left, -_field.Padding.Top, -_field.Padding.Right, -_field.Padding.Bottom) }); fill.Children.Add(content); _field.Child = fill; }
-        var flood = new ColorAnimationUsingKeyFrames { Duration = Ms(700) };
-        flood.KeyFrames.Add(new EasingColorKeyFrame(Color.FromArgb(110, bright.R, bright.G, bright.B), KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160)), outEase));
-        flood.KeyFrames.Add(new EasingColorKeyFrame(Color.FromArgb(40, bright.R, bright.G, bright.B), KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(700)), new SineEase()));
+        // A line has nothing to fill, so it only lights up.
+        if (Kind != FieldKind.Underline && _field.Child is UIElement content) { _field.Child = null; fill.Children.Add(new Border { Background = wash, CornerRadius = _field.CornerRadius, Margin = new Thickness(-_field.Padding.Left, -_field.Padding.Top, -_field.Padding.Right, -_field.Padding.Bottom) }); fill.Children.Add(content); _field.Child = fill; }
+        var flood = new ColorAnimationUsingKeyFrames { Duration = Ms(style == LockStyle.Washi ? 1100 : 700) };
+        flood.KeyFrames.Add(new EasingColorKeyFrame(Color.FromArgb((byte)(calm ? 60 : 110), bright.R, bright.G, bright.B), At(style == LockStyle.Washi ? 520 : 160), outEase));
+        flood.KeyFrames.Add(new EasingColorKeyFrame(Color.FromArgb(40, bright.R, bright.G, bright.B), At(style == LockStyle.Washi ? 1100 : 700), new SineEase()));
         wash.BeginAnimation(SolidColorBrush.ColorProperty, flood);
         _glow.Color = bright;
-        _glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(_glow.BlurRadius, 90, Ms(420)) { EasingFunction = outEase });
-        _glow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(_glow.Opacity, 1, Ms(260)));
-        var swell = new ScaleTransform(1, 1);
-        _field.RenderTransformOrigin = new Point(.5, .5);
-        _field.RenderTransform = swell;
-        var pulse = new DoubleAnimationUsingKeyFrames { Duration = Ms(520) };
-        pulse.KeyFrames.Add(new EasingDoubleKeyFrame(1.06, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(180)), outEase));
-        pulse.KeyFrames.Add(new EasingDoubleKeyFrame(1.02, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(520)), new SineEase()));
-        swell.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
-        swell.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+        // The glow grows and brightens on the way out, so for that last second it is the real, live effect.
+        if (Kind is not (FieldKind.Prompt or FieldKind.Underline)) _field.Effect = _glow;
+        if (style == LockStyle.Neon)
+        {
+            // The tube strikes, stutters and holds.
+            _glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(_glow.BlurRadius, 80, Ms(300)));
+            _glow.BeginAnimation(DropShadowEffect.OpacityProperty, Jumps((0, 1), (50, .1), (90, 1), (150, .3), (190, 1), (260, .6), (300, 1)));
+        }
+        else if (!calm)
+        {
+            _glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(_glow.BlurRadius, 90, Ms(420)) { EasingFunction = outEase });
+            _glow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(_glow.Opacity, 1, Ms(260)));
+        }
+        if (!calm)
+        {
+            var swell = new ScaleTransform(1, 1);
+            _field.RenderTransformOrigin = new Point(.5, .5);
+            _field.RenderTransform = swell;
+            var pulse = Keys((0, 1), (180, style == LockStyle.Anime ? 1.12 : 1.06), (520, 1.02));
+            swell.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+            swell.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+        }
 
-        // The dots rush to the middle and shrink away, one after another, and a check mark pops up where they met.
+        // The typed characters leave, each style its own way, and a check mark pops up where they were.
         Endless(_caret, OpacityProperty, null);
         _caret.Visibility = Visibility.Collapsed;
         _placeholder.Visibility = Visibility.Collapsed;
@@ -1940,47 +2419,437 @@ internal sealed class LockScreenView : Grid
         for (var i = 0; i < dots.Count; i++)
         {
             var dot = dots[i];
+            var (shrink, turn, move) = Movable(dot);
             var toMiddle = (dots.Count - 1) / 2d - i;
-            var move = new TranslateTransform();
-            var shrink = new ScaleTransform(1, 1);
-            dot.RenderTransformOrigin = new Point(.5, .5);
-            dot.RenderTransform = new TransformGroup { Children = { shrink, move } };
-            var begin = TimeSpan.FromMilliseconds(Math.Abs(toMiddle) * 18);
-            move.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, toMiddle * (dot.ActualWidth + dot.Margin.Left + dot.Margin.Right), Ms(260)) { BeginTime = begin, EasingFunction = inEase });
-            var gone = new DoubleAnimation(1, 0, Ms(260)) { BeginTime = begin, EasingFunction = inEase };
-            shrink.BeginAnimation(ScaleTransform.ScaleXProperty, gone);
-            shrink.BeginAnimation(ScaleTransform.ScaleYProperty, gone);
+            var step = dot.ActualWidth + dot.Margin.Left + dot.Margin.Right;
+            switch (style)
+            {
+                case LockStyle.Terminal:
+                    // Gone at once, as a screen is cleared.
+                    dot.Opacity = 0;
+                    break;
+                case LockStyle.Stacked:
+                    // The bars shoot up out of the field.
+                    shrink.CenterY = dot.Height;
+                    Run(shrink, ScaleTransform.ScaleYProperty, new DoubleAnimation(1, 2.4, Ms(260)) { BeginTime = T(i * 22), EasingFunction = inEase });
+                    Run(move, TranslateTransform.YProperty, new DoubleAnimation(0, -34, Ms(260)) { BeginTime = T(i * 22), EasingFunction = inEase });
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(260)) { BeginTime = T(i * 22), EasingFunction = inEase });
+                    break;
+                case LockStyle.Wordmark:
+                    // Wiped away to the right, like a line of type pushed off the bed.
+                    Run(move, TranslateTransform.XProperty, new DoubleAnimation(0, (dots.Count - i) * step, Ms(240)) { EasingFunction = inEase });
+                    Run(shrink, ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 0, Ms(240)) { EasingFunction = inEase });
+                    break;
+                case LockStyle.Neon:
+                    // Each one shorts out.
+                    Run(dot, OpacityProperty, Jumps((0, 1), (30 + i * 25, .2), (60 + i * 25, 1), (90 + i * 25, 0)));
+                    break;
+                case LockStyle.Washi:
+                    // The ink spreads out into the paper and is gone.
+                    Run(shrink, ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 2.6, Ms(520)) { EasingFunction = outEase });
+                    Run(shrink, ScaleTransform.ScaleYProperty, new DoubleAnimation(1, 2.6, Ms(520)) { EasingFunction = outEase });
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(520)));
+                    break;
+                case LockStyle.Minimal:
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(220)) { BeginTime = T(i * 12) });
+                    break;
+                default:
+                    // They rush to the middle and shrink away, one after another; Anime's stars spin as they go.
+                    var begin = T(Math.Abs(toMiddle) * 18);
+                    Run(move, TranslateTransform.XProperty, new DoubleAnimation(0, toMiddle * step, Ms(260)) { BeginTime = begin, EasingFunction = inEase });
+                    var gone = new DoubleAnimation(1, 0, Ms(260)) { BeginTime = begin, EasingFunction = inEase };
+                    Run(shrink, ScaleTransform.ScaleXProperty, gone);
+                    Run(shrink, ScaleTransform.ScaleYProperty, gone);
+                    if (style == LockStyle.Anime) Run(turn, RotateTransform.AngleProperty, new DoubleAnimation(0, 360, Ms(260)) { BeginTime = begin });
+                    break;
+            }
         }
+        var ink = Kind == FieldKind.Bubble ? new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.Black, .4)) : Brushes.White;
         var check = new TextBlock
         {
-            Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 30, FontWeight = FontWeights.Bold, Foreground = Kind == FieldKind.Bubble ? new SolidColorBrush(WallpaperColors.Mix(_accent, Colors.Black, .4)) : Brushes.White,
+            Text = "\uE73E", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = style == LockStyle.Minimal ? 22 : 30, FontWeight = FontWeights.Bold, Foreground = ink,
             VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Point(.5, .5),
-            Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 22, Color = bright, Opacity = 1 }
+            Effect = calm ? null : new DropShadowEffect { ShadowDepth = 0, BlurRadius = 22, Color = bright, Opacity = 1 }
         };
-        var pop = new ScaleTransform(0, 0);
-        check.RenderTransform = pop;
-        // The check takes the dots' place, so it sits where they gathered.
-        var holder = new Grid { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var holder = new Grid { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = _dots.HorizontalAlignment };
         holder.Children.Add(check);
         if (_dots.Parent is Grid inside) inside.Children.Add(holder);
-        var grow = new DoubleAnimation(0, 1, Ms(380)) { BeginTime = TimeSpan.FromMilliseconds(200), EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = .6 } };
-        pop.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-        pop.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+        if (style == LockStyle.Terminal)
+        {
+            // A terminal says so, a letter at a time.
+            const string granted = "access granted";
+            check.FontFamily = _textFont; check.FontSize = 20; check.FontWeight = FontWeights.Normal; check.Foreground = new SolidColorBrush(bright);
+            check.Margin = new Thickness(4, 0, 0, 0);
+            var typing = new StringAnimationUsingKeyFrames();
+            for (var i = 0; i <= granted.Length; i++) typing.KeyFrames.Add(new DiscreteStringKeyFrame(granted[..i] + (i < granted.Length ? "▌" : ""), At(i * 22)));
+            check.BeginAnimation(TextBlock.TextProperty, typing);
+        }
+        else
+        {
+            var pop = new ScaleTransform(0, 0);
+            check.RenderTransform = style == LockStyle.Anime ? new TransformGroup { Children = { pop, new RotateTransform(-14) } } : pop;
+            var grow = style switch
+            {
+                LockStyle.Anime => new DoubleAnimation(2.4, 1.15, Ms(180)) { BeginTime = T(160), EasingFunction = outEase },
+                LockStyle.Neon => (AnimationTimeline)Jumps((0, 0), (200, 1), (240, 0), (280, 1), (320, .4), (360, 1)),
+                LockStyle.Minimal => new DoubleAnimation(0, 1, Ms(260)) { BeginTime = T(140), EasingFunction = outEase },
+                _ => new DoubleAnimation(0, 1, Ms(380)) { BeginTime = T(200), EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = .6 } }
+            };
+            pop.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            pop.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+        }
 
-        // Everything else lifts away while the wallpaper comes into focus.
-        await Task.Delay(380);
-        var lift = new ScaleTransform(1, 1);
+        // Everything else leaves while the wallpaper comes into focus.
+        await Task.Delay(style == LockStyle.Terminal ? 440 : 380);
+        var scale = new ScaleTransform(1, 1);
+        var skew = new SkewTransform();
+        var rotate = new RotateTransform();
+        var shift = new TranslateTransform();
         _foreground.RenderTransformOrigin = new Point(.5, .5);
-        _foreground.RenderTransform = lift;
+        _foreground.RenderTransform = new TransformGroup { Children = { scale, skew, rotate, shift } };
         var blur = new BlurEffect { Radius = 0, RenderingBias = RenderingBias.Performance };
         _foreground.Effect = blur;
-        var away = Ms(520);
-        lift.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 1.08, away) { EasingFunction = inEase });
-        lift.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, 1.08, away) { EasingFunction = inEase });
-        blur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(0, 22, away) { EasingFunction = inEase });
-        _foreground.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, away) { EasingFunction = inEase });
+        void Grow(double to, double ms, IEasingFunction? ease = null)
+        {
+            Run(scale, ScaleTransform.ScaleXProperty, new DoubleAnimation(1, to, Ms(ms)) { EasingFunction = ease ?? inEase });
+            Run(scale, ScaleTransform.ScaleYProperty, new DoubleAnimation(1, to, Ms(ms)) { EasingFunction = ease ?? inEase });
+        }
+        void Blur(double to, double ms, IEasingFunction? ease = null) => Run(blur, BlurEffect.RadiusProperty, new DoubleAnimation(0, to, Ms(ms)) { EasingFunction = ease ?? inEase });
+        void Fade(double ms, IEasingFunction? ease = null) => Run(_foreground, OpacityProperty, new DoubleAnimation(1, 0, Ms(ms)) { EasingFunction = ease ?? inEase });
+        var away = 520;
+        switch (style)
+        {
+            case LockStyle.Terminal:
+                // Switched off like an old monitor: squeezed to a bright line, then to a dot, then dark.
+                away = 420;
+                Run(scale, ScaleTransform.ScaleYProperty, Keys((0, 1), (200, .006), (420, .006)));
+                Run(scale, ScaleTransform.ScaleXProperty, Keys((0, 1), (200, 1), (380, 0)));
+                Run(_foreground, OpacityProperty, Keys((0, 1), (300, 1), (420, 0)));
+                break;
+            case LockStyle.Neon:
+                // Glitches out: jumps, tears and flickers, then cuts to black.
+                away = 380;
+                Run(shift, TranslateTransform.XProperty, Jumps((0, 0), (40, -30), (80, 22), (120, -8), (160, 40), (200, -18), (240, 6), (280, -50), (320, 0)));
+                Run(skew, SkewTransform.AngleXProperty, Jumps((0, 0), (40, 10), (120, -14), (200, 6), (280, -20), (320, 0)));
+                Run(scale, ScaleTransform.ScaleYProperty, Jumps((0, 1), (80, .9), (120, 1), (240, .7), (280, .2), (340, .02)));
+                Run(_foreground, OpacityProperty, Jumps((0, 1), (60, .3), (100, 1), (180, .5), (220, .9), (300, .2), (340, .6), (370, 0)));
+                break;
+            case LockStyle.Stacked:
+                // Lifted straight up and away.
+                away = 480;
+                Run(shift, TranslateTransform.YProperty, new DoubleAnimation(0, -110, Ms(away)) { EasingFunction = inEase });
+                Blur(10, away);
+                Fade(away);
+                break;
+            case LockStyle.Glass:
+                // The glass fogs over and melts away.
+                away = 620;
+                Grow(1.14, away, new SineEase { EasingMode = EasingMode.EaseIn });
+                Blur(44, away, new SineEase { EasingMode = EasingMode.EaseIn });
+                Fade(away, new SineEase { EasingMode = EasingMode.EaseIn });
+                break;
+            case LockStyle.Wordmark:
+                // Slides off to the side, leaning into it.
+                away = 440;
+                Run(shift, TranslateTransform.XProperty, new DoubleAnimation(0, -180, Ms(away)) { EasingFunction = inEase });
+                Run(skew, SkewTransform.AngleXProperty, new DoubleAnimation(0, 8, Ms(away)) { EasingFunction = inEase });
+                Fade(away);
+                break;
+            case LockStyle.Analog:
+                // Turns away like a dial.
+                Run(rotate, RotateTransform.AngleProperty, new DoubleAnimation(0, -12, Ms(away)) { EasingFunction = inEase });
+                Grow(.92, away);
+                Blur(12, away);
+                Fade(away);
+                break;
+            case LockStyle.Minimal:
+                // Simply fades.
+                away = 600;
+                Fade(away, new SineEase { EasingMode = EasingMode.EaseInOut });
+                break;
+            case LockStyle.Bento:
+                // Gathers itself and drops away.
+                Run(scale, ScaleTransform.ScaleXProperty, Keys((0, 1), (140, 1.03), (520, .84)));
+                Run(scale, ScaleTransform.ScaleYProperty, Keys((0, 1), (140, 1.03), (520, .84)));
+                Blur(8, away);
+                Fade(away);
+                break;
+            case LockStyle.Anime:
+                // Zooms off toward you, as a panel ends with a rush.
+                away = 380;
+                Grow(1.55, away);
+                Blur(18, away);
+                Fade(away);
+                break;
+            case LockStyle.Washi:
+                // Dissolves, like ink in water.
+                away = 800;
+                Grow(1.02, away, new SineEase());
+                Blur(30, away, new SineEase());
+                Fade(away, new SineEase { EasingMode = EasingMode.EaseInOut });
+                break;
+            default:
+                Grow(1.08, away);
+                Blur(22, away);
+                Fade(away);
+                break;
+        }
         RevealBackground();
-        await Task.Delay(560);
+        await Task.Delay(Math.Max(560, away + 40));
+    }
+
+    /// <summary>
+    /// A wrong try, in the style's own manner. The field flashes and moves (Hyprlock shakes, Stacked thuds, Glass
+    /// wobbles like jelly, Analog swings, Neon glitches with its colors split), and the typed characters
+    /// lifted out of it by <see cref="LiftDots"/> leave as the style has them leave.
+    /// </summary>
+    private void PlayWrong(StackPanel? spent)
+    {
+        Flash(Wrong, 900);
+        Gust(0, 2);
+        var style = _settings.Style;
+        // Anime's field is a speech bubble with a tail, which moves with it.
+        var target = style == LockStyle.Anime && _field.Parent is FrameworkElement bubble ? bubble : _field;
+        var scale = new ScaleTransform(1, 1);
+        var skew = new SkewTransform();
+        var turn = new RotateTransform();
+        var move = new TranslateTransform();
+        target.RenderTransformOrigin = style == LockStyle.Analog ? new Point(.5, -3) : new Point(.5, .5);
+        target.RenderTransform = new TransformGroup { Children = { scale, skew, turn, move } };
+        var dots = spent?.Children.OfType<FrameworkElement>().ToList() ?? new List<FrameworkElement>();
+        var inside = spent?.Parent as Grid;
+        var inEase = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var linger = 700;
+        void EachDot(Action<FrameworkElement, int, ScaleTransform, RotateTransform, TranslateTransform> act)
+        {
+            for (var i = 0; i < dots.Count; i++)
+            {
+                var (s, r, m) = Movable(dots[i]);
+                act(dots[i], i, s, r, m);
+            }
+        }
+        switch (style)
+        {
+            case LockStyle.Stacked:
+                // A heavy thud, and the bars drop back into the floor.
+                Run(move, TranslateTransform.YProperty, Keys((0, 0), (90, 12), (180, -5), (260, 2), (340, 0)));
+                Run(scale, ScaleTransform.ScaleYProperty, Keys((0, 1), (90, .9), (200, 1.03), (340, 1)));
+                EachDot((dot, i, s, _, _) =>
+                {
+                    s.CenterY = dot.Height;
+                    Run(s, ScaleTransform.ScaleYProperty, new DoubleAnimation(0, Ms(200)) { BeginTime = T((dots.Count - 1 - i) * 25), EasingFunction = inEase });
+                });
+                break;
+            case LockStyle.Glass:
+                // Wobbles like jelly, and the beads fog over.
+                Run(scale, ScaleTransform.ScaleXProperty, Keys((0, 1), (110, 1.07), (220, .96), (330, 1.02), (440, 1)));
+                Run(scale, ScaleTransform.ScaleYProperty, Keys((0, 1), (110, .9), (220, 1.05), (330, .99), (440, 1)));
+                if (spent != null)
+                {
+                    var fog = new BlurEffect { Radius = 0 };
+                    spent.Effect = fog;
+                    fog.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(16, Ms(450)));
+                    spent.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Ms(450)));
+                }
+                EachDot((_, _, s, _, _) => { Run(s, ScaleTransform.ScaleXProperty, new DoubleAnimation(1.5, Ms(450))); Run(s, ScaleTransform.ScaleYProperty, new DoubleAnimation(1.5, Ms(450))); });
+                break;
+            case LockStyle.Terminal:
+                // Hard jumps, no easing, and the asterisks deleted one by one from the end, as a held backspace does.
+                Run(move, TranslateTransform.XProperty, Jumps((0, 0), (50, -10), (100, 10), (150, -6), (200, 6), (250, 0)));
+                EachDot((dot, i, _, _, _) => Run(dot, OpacityProperty, Jumps((0, 1), ((dots.Count - 1 - i) * 28 + 20, 0))));
+                linger = dots.Count * 28 + 100;
+                break;
+            case LockStyle.Wordmark:
+                // A sharp, leaning shake, and the squares are knocked off to the right.
+                Run(move, TranslateTransform.XProperty, Keys((0, 0), (70, -18), (150, 12), (230, -6), (300, 2), (380, 0)));
+                Run(skew, SkewTransform.AngleXProperty, Keys((0, 0), (70, -14), (150, 10), (230, -5), (300, 2), (380, 0)));
+                EachDot((dot, i, _, _, m) =>
+                {
+                    Run(m, TranslateTransform.XProperty, new DoubleAnimation(70, Ms(240)) { BeginTime = T(i * 18), EasingFunction = inEase });
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(240)) { BeginTime = T(i * 18), EasingFunction = inEase });
+                });
+                break;
+            case LockStyle.Analog:
+                // Swings like a pendulum and comes to rest, and the ticks tip over.
+                var settle = new SineEase { EasingMode = EasingMode.EaseInOut };
+                Run(turn, RotateTransform.AngleProperty, Keys(settle, (0, 0), (130, -2.4), (280, 1.8), (430, -1), (580, .4), (720, 0)));
+                EachDot((dot, i, _, r, _) =>
+                {
+                    r.CenterY = dot.Height;
+                    Run(r, RotateTransform.AngleProperty, new DoubleAnimation(90, Ms(280)) { BeginTime = T(i * 30), EasingFunction = inEase });
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(280)) { BeginTime = T(i * 30), EasingFunction = inEase });
+                });
+                linger = 260 + dots.Count * 30 + 100;
+                break;
+            case LockStyle.Neon:
+                // A glitch: the field jumps and tears and flickers, while the squares split into red and cyan and cut out.
+                Run(move, TranslateTransform.XProperty, Jumps((0, 0), (35, -14), (70, 9), (105, -4), (140, 18), (175, -11), (210, 3), (245, -7), (280, 12), (315, 0)));
+                Run(move, TranslateTransform.YProperty, Jumps((0, 0), (70, 3), (140, -2), (210, 4), (280, 0)));
+                Run(skew, SkewTransform.AngleXProperty, Jumps((0, 0), (35, 12), (105, -9), (175, 6), (245, -14), (315, 0)));
+                Run(scale, ScaleTransform.ScaleYProperty, Jumps((0, 1), (105, .82), (140, 1), (245, 1.1), (280, 1)));
+                Run(target, OpacityProperty, Jumps((0, 1), (50, .35), (85, 1), (190, .55), (225, 1), (300, .2), (330, 1)));
+                if (spent != null && inside != null)
+                {
+                    var random = new Random(dots.Count);
+                    foreach (var (color, side) in new[] { (Color.FromRgb(0xFF, 0x2A, 0x6D), -1), (Color.FromRgb(0x00, 0xF0, 0xFF), 1) })
+                    {
+                        // A copy of the squares in one color, offset and jittering: the colors coming apart.
+                        var split = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = spent.HorizontalAlignment, VerticalAlignment = VerticalAlignment.Center, Margin = spent.Margin, IsHitTestVisible = false, Opacity = .85 };
+                        foreach (var dot in dots) split.Children.Add(new Rectangle { Width = dot.Width, Height = dot.Height, Margin = dot.Margin, VerticalAlignment = VerticalAlignment.Center, Fill = new SolidColorBrush(color) });
+                        var jitter = new TranslateTransform();
+                        split.RenderTransform = jitter;
+                        jitter.BeginAnimation(TranslateTransform.XProperty, Jumps((0, side * 5), (40, -side * 7), (80, side * 9), (120, -side * 4), (160, side * 12), (200, -side * 6), (240, side * 3), (280, 0)));
+                        split.BeginAnimation(OpacityProperty, Jumps((0, .85), (300, 0), (330, .7), (360, 0)));
+                        inside.Children.Insert(inside.Children.IndexOf(spent), split);
+                        Later(linger, () => inside.Children.Remove(split));
+                    }
+                    spent.BeginAnimation(OpacityProperty, Jumps((0, 1), (300, 0), (330, .8), (360, 0)));
+                    EachDot((_, _, _, _, m) => Run(m, TranslateTransform.XProperty, Jumps((0, 0), (60, random.Next(-10, 11)), (120, random.Next(-10, 11)), (200, 0))));
+                }
+                break;
+            case LockStyle.Minimal:
+                // A small, soft shake of the head.
+                Run(move, TranslateTransform.XProperty, Keys(new SineEase { EasingMode = EasingMode.EaseInOut }, (0, 0), (140, -6), (300, 4), (440, -1.5), (560, 0)));
+                spent?.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Ms(300)));
+                break;
+            case LockStyle.Bento:
+                // Squashed and bounced back, and the tiles fall out.
+                Run(scale, ScaleTransform.ScaleXProperty, Keys((0, 1), (90, .93), (220, 1.03), (340, .99), (420, 1)));
+                Run(scale, ScaleTransform.ScaleYProperty, Keys((0, 1), (90, .93), (220, 1.03), (340, .99), (420, 1)));
+                Run(move, TranslateTransform.XProperty, Keys((0, 0), (90, -6), (180, 5), (270, -2), (340, 0)));
+                EachDot((dot, i, _, r, m) =>
+                {
+                    var fall = new QuadraticEase { EasingMode = EasingMode.EaseIn };
+                    Run(m, TranslateTransform.YProperty, new DoubleAnimation(30, Ms(320)) { BeginTime = T(i * 35), EasingFunction = fall });
+                    Run(r, RotateTransform.AngleProperty, new DoubleAnimation(i % 2 == 0 ? 28 : -28, Ms(320)) { BeginTime = T(i * 35) });
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(320)) { BeginTime = T(i * 35), EasingFunction = fall });
+                });
+                linger = 320 + dots.Count * 35 + 100;
+                break;
+            case LockStyle.Anime:
+                // A big comic shake, the stars burst, and a cross is stamped on the bubble.
+                Run(turn, RotateTransform.AngleProperty, Keys((0, 0), (50, -5), (100, 5), (150, -4), (200, 3), (260, -1), (320, 0)));
+                Run(move, TranslateTransform.XProperty, Keys((0, 0), (50, -22), (100, 20), (150, -14), (200, 9), (260, -4), (320, 0)));
+                EachDot((dot, _, s, r, _) =>
+                {
+                    Run(s, ScaleTransform.ScaleXProperty, new DoubleAnimation(1.8, Ms(280)));
+                    Run(s, ScaleTransform.ScaleYProperty, new DoubleAnimation(1.8, Ms(280)));
+                    Run(r, RotateTransform.AngleProperty, new DoubleAnimation(180, Ms(280)));
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(280)));
+                });
+                if (_dots.Parent is Grid bubbleInside)
+                {
+                    var stamp = new TextBlock
+                    {
+                        Text = "✖", FontFamily = new FontFamily("Segoe UI Symbol, Segoe UI"), FontSize = 38, FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(WallpaperColors.Mix(Wrong, Colors.Black, .2)), IsHitTestVisible = false,
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Point(.5, .5), Opacity = 0
+                    };
+                    var slam = new ScaleTransform();
+                    stamp.RenderTransform = new TransformGroup { Children = { slam, new RotateTransform(-12) } };
+                    var down = new DoubleAnimation(2.6, 1, Ms(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+                    slam.BeginAnimation(ScaleTransform.ScaleXProperty, down);
+                    slam.BeginAnimation(ScaleTransform.ScaleYProperty, down);
+                    stamp.BeginAnimation(OpacityProperty, Keys((0, 0), (60, 1), (560, 1), (800, 0)));
+                    bubbleInside.Children.Add(stamp);
+                    Later(820, () => bubbleInside.Children.Remove(stamp));
+                }
+                break;
+            case LockStyle.Washi:
+                // A slow sway, and the ink runs down the paper.
+                Run(move, TranslateTransform.XProperty, Keys(new SineEase { EasingMode = EasingMode.EaseInOut }, (0, 0), (180, -5), (380, 3), (560, -1), (700, 0)));
+                EachDot((dot, i, s, _, m) =>
+                {
+                    var run = new QuadraticEase { EasingMode = EasingMode.EaseIn };
+                    var begin = T((i * 7 % Math.Max(1, dots.Count)) * 40);
+                    s.CenterY = 0;
+                    Run(s, ScaleTransform.ScaleYProperty, new DoubleAnimation(2.4, Ms(600)) { BeginTime = begin, EasingFunction = run });
+                    Run(s, ScaleTransform.ScaleXProperty, new DoubleAnimation(.7, Ms(600)) { BeginTime = begin, EasingFunction = run });
+                    Run(m, TranslateTransform.YProperty, new DoubleAnimation(14, Ms(600)) { BeginTime = begin, EasingFunction = run });
+                    Run(dot, OpacityProperty, new DoubleAnimation(0, Ms(600)) { BeginTime = begin, EasingFunction = run });
+                });
+                linger = 600 + dots.Count * 40 + 100;
+                break;
+            default:
+                // A quick shake, and the dots shrink away.
+                Run(move, TranslateTransform.XProperty, Keys((0, 0), (60, -16), (120, 14), (180, -10), (240, 7), (300, -3), (380, 0)));
+                EachDot((_, i, s, _, _) =>
+                {
+                    var gone = new DoubleAnimation(0, Ms(220)) { BeginTime = T(i * 15), EasingFunction = inEase };
+                    Run(s, ScaleTransform.ScaleXProperty, gone);
+                    Run(s, ScaleTransform.ScaleYProperty, gone);
+                });
+                break;
+        }
+        if (spent == null || inside == null) return;
+        Later(linger, () => inside.Children.Remove(spent));
+        // The words asking again wait until the old characters are gone, so the two never overlap.
+        _placeholder.BeginAnimation(OpacityProperty, Keys((0, 0), (Math.Max(0, linger - 150), 0), (linger + 100, 1)));
+    }
+
+    /// <summary>
+    /// Takes the typed characters out of the field into a row of their own over it, so they can play out a wrong try
+    /// while the field is already empty for the next one. Characters still shrinking away from a delete just go.
+    /// </summary>
+    private StackPanel? LiftDots()
+    {
+        if (!_live || _dots.Parent is not Grid inside) return null;
+        var kept = _dots.Children.Count - 2 - _leaving;
+        var typed = _dots.Children.OfType<FrameworkElement>().Take(Math.Max(0, kept)).ToList();
+        if (typed.Count == 0) return null;
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = _dots.HorizontalAlignment, VerticalAlignment = VerticalAlignment.Center,
+            Margin = _dots.Margin, IsHitTestVisible = false
+        };
+        _dots.Children.RemoveRange(0, _dots.Children.Count - 2);
+        _leaving = 0;
+        foreach (var dot in typed) row.Children.Add(dot);
+        inside.Children.Add(row);
+        return row;
+    }
+
+    /// <summary>Gives a typed character a scale, a turn and a move about its own middle, keeping the scale it already has.</summary>
+    private static (ScaleTransform Scale, RotateTransform Turn, TranslateTransform Move) Movable(FrameworkElement dot)
+    {
+        var (width, height) = (double.IsNaN(dot.Width) ? dot.ActualWidth : dot.Width, double.IsNaN(dot.Height) ? dot.ActualHeight : dot.Height);
+        var was = dot.RenderTransform as ScaleTransform;
+        var scale = new ScaleTransform(was?.ScaleX ?? 1, was?.ScaleY ?? 1, width / 2, height / 2);
+        var turn = new RotateTransform(0, width / 2, height / 2);
+        var move = new TranslateTransform();
+        dot.RenderTransform = new TransformGroup { Children = { scale, turn, move } };
+        return (scale, turn, move);
+    }
+
+    private static void Run(IAnimatable target, DependencyProperty property, AnimationTimeline animation) => target.BeginAnimation(property, animation);
+    private static Duration Ms(double ms) => TimeSpan.FromMilliseconds(ms);
+    private static TimeSpan T(double ms) => TimeSpan.FromMilliseconds(ms);
+    private static KeyTime At(double ms) => KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms));
+
+    /// <summary>Smooth keyframes, straight from one value to the next, or eased.</summary>
+    private static DoubleAnimationUsingKeyFrames Keys(params (double Ms, double Value)[] frames) => Keys(null, frames);
+    private static DoubleAnimationUsingKeyFrames Keys(IEasingFunction? ease, params (double Ms, double Value)[] frames)
+    {
+        var animation = new DoubleAnimationUsingKeyFrames();
+        foreach (var (ms, value) in frames)
+            animation.KeyFrames.Add(ease == null ? new LinearDoubleKeyFrame(value, At(ms)) : new EasingDoubleKeyFrame(value, At(ms), ease));
+        return animation;
+    }
+
+    /// <summary>Keyframes that jump from one value to the next with nothing between, for glitches and flickers.</summary>
+    private static DoubleAnimationUsingKeyFrames Jumps(params (double Ms, double Value)[] frames)
+    {
+        var animation = new DoubleAnimationUsingKeyFrames();
+        foreach (var (ms, value) in frames) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(value, At(ms)));
+        return animation;
+    }
+
+    /// <summary>Does something once, a little later, on this thread.</summary>
+    private static void Later(int milliseconds, Action action)
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        timer.Tick += (_, _) => { timer.Stop(); action(); };
+        timer.Start();
     }
 
     /// <summary>The blurred background gives way to the sharp wallpaper and any slow zoom settles, as the screen leaves.</summary>
@@ -2024,6 +2893,8 @@ internal sealed class LockScreenView : Grid
         finally { typed.Dispose(); _checking = false; _field.BeginAnimation(OpacityProperty, null); _field.Opacity = 1; }
         // The dots stay on screen for the way out; only their number was ever kept.
         if (right && _live) _unlocking = true;
+        // A wrong try's characters are taken out of the field first, so they can leave in the style's own way.
+        var spent = right ? null : LiftDots();
         _password.Clear();
         if (right && recovery != null)
         {
@@ -2041,8 +2912,7 @@ internal sealed class LockScreenView : Grid
             return;
         }
         _wrong++;
-        Flash(Wrong, 900);
-        Gust(0, 2);
+        PlayWrong(spent);
         if (_wrong >= LockScreenSystem.MostTries)
         {
             if (_canHandOver)
@@ -2060,10 +2930,6 @@ internal sealed class LockScreenView : Grid
         var what = recovery != null ? "Wrong recovery code." : "Wrong password.";
         _verdict.Text = _canHandOver ? $"{what} {left} {(left == 1 ? "try" : "tries")} left before Windows takes over."
             : $"{what} {left} {(left == 1 ? "try" : "tries")} left.";
-        var shake = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(380) };
-        foreach (var (at, x) in new[] { (0, 0d), (60, -16d), (120, 14d), (180, -10d), (240, 7d), (300, -3d), (380, 0d) })
-            shake.KeyFrames.Add(new LinearDoubleKeyFrame(x, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(at))));
-        _field.RenderTransform.BeginAnimation(TranslateTransform.XProperty, shake);
         _password.Focus();
     }
 }

@@ -183,11 +183,35 @@ internal static class LockScreenSystem
         SystemParametersInfo(SetActive, (uint)Number("ScreenSaveActive"), IntPtr.Zero, Update);
     }
 
-    /// <summary>Starts the screensaver now, the same way Windows does when the computer is idle.</summary>
-    public static void StartScreenSaver()
+    /// <summary>
+    /// Starts the screensaver now, the same way Windows does when the computer is idle. Windows ignores the request while
+    /// the screensaver is off, as it is with "Keys only", so then it is switched on for this one start and off again once
+    /// it runs (saved too, since Windows reads the saved one). Should Windows still not start it, the screensaver is
+    /// started directly; Windows then does not lock afterwards, which Belie's own password and privacy modes never need.
+    /// </summary>
+    public static async Task StartScreenSaver()
     {
         const int SysCommand = 0x0112, ScreenSave = 0xF140;
-        PostMessage(GetDesktopWindow(), SysCommand, (IntPtr)ScreenSave, IntPtr.Zero);
+        const uint GetActive = 0x0010, SetActive = 0x0011, GetRunning = 0x0072, Save = 0x0001;
+        var active = GetFlag(GetActive);
+        Logger.Info($"Showing the lock screen (screensaver {(active ? "on" : "off, switched on for this once")}).");
+        if (!active) SystemParametersInfo(SetActive, 1, IntPtr.Zero, Save);
+        var running = false;
+        try
+        {
+            PostMessage(GetDesktopWindow(), SysCommand, (IntPtr)ScreenSave, IntPtr.Zero);
+            for (var waited = 0; !(running = GetFlag(GetRunning)) && waited < 3000; waited += 50) await Task.Delay(50);
+        }
+        finally { if (!active) SystemParametersInfo(SetActive, 0, IntPtr.Zero, Save); }
+        if (running) return;
+        Logger.Warn("Windows did not start the screensaver, so it is started directly.");
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ScreenSaverPath, "/s") { UseShellExecute = false });
+
+        static bool GetFlag(uint action)
+        {
+            var value = 0;
+            return SystemParametersInfo(action, 0, ref value, 0) && value != 0;
+        }
     }
 
     /// <summary>Locks the computer, as Win+L does.</summary>
@@ -210,6 +234,7 @@ internal static class LockScreenSystem
     private static extern bool LogonUserPointer(string user, string domain, IntPtr password, int type, int provider, out IntPtr token);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SystemParametersInfo(uint action, uint value, IntPtr data, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SystemParametersInfo(uint action, uint value, ref int data, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool LockWorkStation();

@@ -20,6 +20,7 @@ internal static class AppEfficiency
 
     private static readonly object Gate = new();
     private static List<Slowed> _slowed = new();
+    private static bool _locked;
     private static string Record => Path.Combine(AppPaths.BaseDir, "efficiency-mode.json");
 
     /// <summary>Watches the lock and slows the apps after <see cref="After"/> while <paramref name="wanted"/> says so.</summary>
@@ -34,6 +35,7 @@ internal static class AppEfficiency
         };
         MemoryTrim.LockedChanged += locked =>
         {
+            lock (Gate) _locked = locked;
             timer.Stop();
             if (locked) timer.Start();
             else _ = Task.Run(RestoreAll);
@@ -53,18 +55,29 @@ internal static class AppEfficiency
             {
                 try
                 {
+                    if (!Volatile.Read(ref _locked)) break; // Unlocked partway: no use slowing the rest.
                     if (process.SessionId != session || process.Id == self) continue;
                     if (Slow(process.Id, windows) is { } done) slowed.Add(done);
                 }
                 catch { } // It ended, or it is not ours to change.
             }
         }
+        bool stillLocked;
         lock (Gate)
         {
-            _slowed.AddRange(slowed);
-            Save(_slowed);
+            // An unlock that came while this ran found nothing to put back, so these are handed over only while
+            // still locked; otherwise they are put back here and now.
+            stillLocked = _locked;
+            if (stillLocked)
+            {
+                _slowed.AddRange(slowed);
+                Save(_slowed);
+            }
         }
-        Logger.Info($"Locked for {After.TotalMinutes:0} minutes: put {slowed.Count} apps into efficiency mode.");
+        if (stillLocked)
+            Logger.Info($"Locked for {After.TotalMinutes:0} minutes: put {slowed.Count} apps into efficiency mode.");
+        else
+            Logger.Info($"Unlocked while slowing apps: put {slowed.Count(Restore)} of {slowed.Count} straight back.");
     }
 
     /// <summary>Takes every app this put into efficiency mode out again.</summary>

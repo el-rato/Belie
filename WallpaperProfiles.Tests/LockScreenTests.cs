@@ -81,7 +81,7 @@ public class LockScreenTests
                 view.FieldClicked += () => clicks++;
                 MouseUp(view);
                 Assert.Equal(0, clicks);
-                MouseUp(Descendants(view).OfType<Border>().Single(border => border.Cursor == System.Windows.Input.Cursors.Hand));
+                MouseUp(Descendants(view).OfType<Border>().Single(border => border.Cursor == System.Windows.Input.Cursors.Hand && Descendants(border).OfType<PasswordBox>().Any()));
                 Assert.Equal(1, clicks);
                 // The password box keeps clicks to itself, but a click on it still counts.
                 MouseUp(Descendants(view).OfType<PasswordBox>().Single());
@@ -117,6 +117,80 @@ public class LockScreenTests
         });
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
         Assert.True(thread.Join(TimeSpan.FromSeconds(60)));
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Theory]
+    [InlineData(LockStyle.Hyprlock)]
+    [InlineData(LockStyle.Bento)]
+    public void The_music_controls_come_up_while_the_pointer_is_on_the_music_icon(LockStyle style)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var view = new LockScreenView(new LockScreenSettings { Style = style }, new LockScreenState(), live: false, secure: false, asksPassword: true);
+                var window = new Window { Content = view, Width = 960, Height = 540, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
+                window.Show();
+                Pump();
+                Assert.False(view.MusicControlsShown);
+                view.HoverMusic(true);
+                Pump();
+                Assert.True(view.MusicControlsShown);
+                foreach (var name in new[] { "Previous", "Play or pause", "Next" })
+                    Assert.Contains(Descendants(view).OfType<Border>(), border => System.Windows.Automation.AutomationProperties.GetName(border) == name);
+                view.HoverMusic(false);
+                Pump();
+                Assert.False(view.MusicControlsShown);
+                window.Close();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)));
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    /// <summary>
+    /// A glow on something that keeps changing is worked out again every frame, which a laptop's built-in graphics
+    /// cannot keep up with at 144 Hz: the turning border colors must never sit under a real effect.
+    /// </summary>
+    [Fact]
+    public void No_glow_is_worked_out_again_every_frame()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                foreach (var style in Enum.GetValues<LockStyle>().Where(style => style != LockStyle.Manuscript))
+                {
+                    var view = new LockScreenView(new LockScreenSettings { Style = style, AnimatedBorder = true }, new LockScreenState(), live: true, secure: false, asksPassword: true);
+                    var window = new Window { Content = view, Width = 960, Height = 540, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
+                    window.Show();
+                    Pump(1500);
+                    view.ShowPassword();
+                    Pump();
+                    static bool Turning(DependencyObject part) => part switch
+                    {
+                        Border border => border.BorderBrush?.HasAnimatedProperties == true,
+                        System.Windows.Shapes.Shape shape => shape.Stroke?.HasAnimatedProperties == true || shape.Fill?.HasAnimatedProperties == true,
+                        TextBlock text => text.Foreground?.HasAnimatedProperties == true,
+                        _ => false
+                    };
+                    foreach (var glowing in Descendants(view).OfType<UIElement>().Where(element => element.Effect is System.Windows.Media.Effects.DropShadowEffect))
+                        Assert.False(Turning(glowing) || Descendants(glowing).Any(Turning), $"{style}: a {glowing.GetType().Name} glows over turning colors");
+                    var field = Descendants(view).OfType<GlowBorder>().Last(border => Descendants(border).OfType<PasswordBox>().Any());
+                    Assert.Null(field.Effect);
+                    if (style is LockStyle.Hyprlock or LockStyle.Neon or LockStyle.Anime) Assert.True(field.GlowsFromPicture, $"{style}: the field's glow is not drawn");
+                    window.Close();
+                }
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(120)));
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 

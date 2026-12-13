@@ -87,7 +87,8 @@ internal sealed class LockScreenService : IDisposable
         var settings = _store.Load();
         if (!settings.Enabled) { Preview(); return; }
         await CatchUpAsync();
-        LockScreenSystem.StartScreenSaver();
+        try { await LockScreenSystem.StartScreenSaver(); }
+        catch (Exception ex) { Logger.Error("Starting the lock screen failed.", ex); }
     }
 
     /// <summary>Shows the lock screen full size in this process, without locking anything.</summary>
@@ -131,7 +132,7 @@ internal sealed class LockScreenService : IDisposable
         if (wanted.Length == 0) return;
         if (!ProfileShortcutManager.TryParse(wanted, out var gesture, out var error)) { KeysProblem = $"{wanted}: {error}"; return; }
         _hotkeys = new NativeProfileHotkeys();
-        _hotkeys.Pressed += _ => ShowNow();
+        _hotkeys.Pressed += _ => { Logger.Info("Lock screen keys pressed."); ShowNow(); };
         if (!_hotkeys.Register(HotkeyId, gesture!)) KeysProblem = $"{wanted} is used by something else.";
         if (KeysProblem.Length > 0) Logger.Warn("Lock screen keys: " + KeysProblem);
     }

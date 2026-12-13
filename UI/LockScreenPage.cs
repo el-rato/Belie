@@ -192,6 +192,8 @@ internal sealed class LockScreenPage : SettingsPage<LockScreenSettings>
 
         Switch("Pause music and videos", "LockScreenPauseMedia", settings.PauseMedia, (to, value) => to.PauseMedia = value);
         Hint("They play again when you unlock.");
+        Switch("Silence other apps", "LockScreenMuteSounds", settings.MuteSounds, (to, value) => to.MuteSounds = value);
+        Hint("Calls, notifications and other sounds stay quiet while it is up. Their sound comes back when it goes away.");
         Switch("Go dark when idle", "LockScreenGoDark", settings.GoDark, (to, value) => to.GoDark = value);
         Hint("After a minute it turns black and stops drawing, to keep the laptop cool. A key or the mouse brings it back.");
         Switch("Efficiency mode for apps", "LockScreenEfficiencyMode", settings.EfficiencyMode, (to, value) => to.EfficiencyMode = value);

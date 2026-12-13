@@ -30,7 +30,7 @@ internal sealed class LockScreenWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = bounds.Left; Top = bounds.Top; Width = bounds.Width; Height = bounds.Height;
         // A black cover over everything, for when the screen goes dark.
-        var layers = new Grid();
+        var layers = _layers;
         layers.Children.Add(content);
         layers.Children.Add(_dark);
         Content = layers;
@@ -52,6 +52,24 @@ internal sealed class LockScreenWindow : Window
         };
         // Alt+F4 and the like must not close it while it asks for the password.
         Closing += (_, e) => { if (!_mayClose) e.Cancel = true; };
+    }
+
+    private readonly Grid _layers = new();
+
+    /// <summary>
+    /// Puts a new screen in place of <paramref name="old"/>: it fades in over it once its background is drawn, and the old
+    /// one goes. In the dark, nobody is looking, so it is simply swapped.
+    /// </summary>
+    public async Task ReplaceAsync(LockScreenView old, LockScreenView fresh, bool dark)
+    {
+        fresh.Opacity = 0;
+        _layers.Children.Insert(_layers.Children.IndexOf(old) + 1, fresh);
+        await Task.WhenAny(fresh.Ready, Task.Delay(4000));
+        void Gone() { old.Rest(); _layers.Children.Remove(old); }
+        if (dark) { fresh.Opacity = 1; Gone(); return; }
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
+        fade.Completed += (_, _) => { fresh.BeginAnimation(OpacityProperty, null); fresh.Opacity = 1; Gone(); };
+        fresh.BeginAnimation(OpacityProperty, fade);
     }
 
     private readonly System.Windows.Shapes.Rectangle _dark = new() { Fill = Brushes.Black, Opacity = 0, IsHitTestVisible = false };
@@ -192,8 +210,12 @@ internal sealed class LockScreenWindow : Window
         MemoryTrim.ShowingLockScreen = true;
         // Whatever is playing stops while the screen is up.
         var paused = settings.PauseMedia ? LockMedia.PauseAsync() : Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+        // Calls and notifications ring silently; media sessions are paused above, but a ringtone is not one.
+        var silenced = settings.MuteSounds ? LockSound.Start() : null;
         async void Finish(bool handOver)
         {
+            // Always given back, even when Windows locks next: the mute would otherwise outlive this process.
+            silenced?.Dispose();
             // It plays again only when you are back at the desktop, not behind Windows' own lock screen.
             MemoryTrim.ShowingLockScreen = false;
             up.Dispose();
@@ -252,11 +274,12 @@ internal sealed class LockScreenWindow : Window
             }
             if (settings.GoDark) { idle.Stop(); idle.Start(); }
         }
-        foreach (var screen in WinForms.Screen.AllScreens.OrderByDescending(screen => screen.Primary))
+        var screens = WinForms.Screen.AllScreens.OrderByDescending(screen => screen.Primary).ToList();
+        LockScreenView Make(WinForms.Screen screen, LockScreenState now, bool recolor)
         {
             // Each screen keeps its own copy, as each changes its picture on its own when the wallpaper does.
-            var own = new LockScreenState { Wallpaper = state.Wallpaper, Still = state.Still, Accent = state.Accent, Weather = state.Weather, Secure = state.Secure };
-            var view = new LockScreenView(screen.Primary ? settings : quiet, own, live: true, secure, asksPassword && screen.Primary, backgroundOnly: !screen.Primary);
+            var own = new LockScreenState { Wallpaper = now.Wallpaper, Still = now.Still, Accent = now.Accent, Weather = now.Weather, Secure = now.Secure };
+            var view = new LockScreenView(screen.Primary ? settings : quiet, own, live: true, secure, asksPassword && screen.Primary, backgroundOnly: !screen.Primary) { Recolor = recolor };
             if (screen.Primary)
             {
                 main = view;
@@ -266,6 +289,12 @@ internal sealed class LockScreenWindow : Window
                 view.Unlocking += () => { foreach (var other in views) if (other != view) other.RevealBackground(); };
                 view.HandOver += () => Dismiss(true);
             }
+            if (dark) view.Rest();
+            return view;
+        }
+        foreach (var screen in screens)
+        {
+            var view = Make(screen, state, recolor: false);
             var window = new LockScreenWindow(view, screen.Bounds, Back) { AllowsTransparency = false };
             if (screen.Primary) view.FieldClicked += window.FieldClicked;
             window.Activity += Active;
@@ -277,8 +306,41 @@ internal sealed class LockScreenWindow : Window
         // always, and count as someone coming back, like any other key.
         guard = KeyboardGuard.Start(() => windows.FirstOrDefault()?.KeyHeld());
         // A slideshow or a profile change goes on while the screen is up; the screen follows it, so you never come back
-        // to an older picture than the desktop has.
-        following = FollowWallpaper(Store.StateFile, () => !leaving, now => { foreach (var view in views) _ = view.ChangeWallpaperAsync(now); });
+        // to an older picture than the desktop has. A new wallpaper with another accent brings a new screen in its colors,
+        // which fades in over the old one; while someone types the password it waits until they are done.
+        var shownAccent = state.Accent;
+        LockScreenState? recolorTo = null;
+        var waitForField = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        void Recolor()
+        {
+            if (recolorTo is not { } now || leaving) { waitForField.Stop(); return; }
+            if (main?.Busy == true) { waitForField.Start(); return; }
+            waitForField.Stop();
+            recolorTo = null;
+            shownAccent = now.Accent;
+            Logger.Info("Lock screen took the new wallpaper's colors.");
+            for (var i = 0; i < views.Count; i++)
+            {
+                var old = views[i];
+                var fresh = Make(screens[i], now, recolor: true);
+                fresh.TakeOver(old);
+                if (screens[i].Primary) fresh.FieldClicked += windows[i].FieldClicked;
+                views[i] = fresh;
+                _ = windows[i].ReplaceAsync(old, fresh, dark);
+            }
+        }
+        waitForField.Tick += (_, _) => Recolor();
+        following = FollowWallpaper(Store.StateFile, () => !leaving, now =>
+        {
+            // A chosen accent never changes; otherwise a new accent from the wallpaper is a new screen.
+            var newColors = !HexColor.TryParse(settings.AccentColor, out _) && now.Accent.Length > 0
+                && !string.Equals(now.Accent, recolorTo?.Accent ?? shownAccent, StringComparison.OrdinalIgnoreCase);
+            if (newColors || recolorTo != null) { recolorTo = now; Recolor(); }
+            // Until then (or with the same colors) the picture alone changes.
+            if (recolorTo != null || !newColors) foreach (var view in views) _ = view.ChangeWallpaperAsync(now);
+        });
+        windows.FirstOrDefault()?.Activate();
+        if (settings.GoDark) idle.Start();
         windows.FirstOrDefault()?.Activate();
         if (settings.GoDark) idle.Start();
         return windows;
