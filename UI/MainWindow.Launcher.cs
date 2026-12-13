@@ -227,6 +227,8 @@ internal partial class MainWindow
             () => AutostartToggle.IsChecked = AutostartToggle.IsChecked != true, Keywords: "startup boot login"));
         list.Add(new((MinimizedToggle.IsChecked == true ? "Open the window" : "Stay in the tray") + " when Belie starts", "App", "",
             () => MinimizedToggle.IsChecked = MinimizedToggle.IsChecked != true, Keywords: "minimized tray startup"));
+        list.Add(new((GamePauseToggle.IsChecked == true ? "Keep shortcuts on" : "Pause shortcuts") + " in games", "App", "",
+            () => GamePauseToggle.IsChecked = GamePauseToggle.IsChecked != true, Keywords: "hotkeys keys gaming fullscreen"));
         foreach (var level in Enum.GetValues<GlassLevel>())
             if (level != UiAppearance.Glass)
                 list.Add(new("Glass: " + level, "Look", "", () => GlassPicker.SelectedItem = level, Keywords: "transparency blur window"));

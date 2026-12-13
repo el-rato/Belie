@@ -93,7 +93,7 @@ public sealed class TopBarDesktopTests
                 var handles = system.VisibleWindows().Select(window => window.Handle).ToArray();
                 var screen = System.Windows.Forms.Screen.PrimaryScreen!;
                 var before = Work();
-                using (var host = new TopBarHost(file, () => { }, Mine, guard: false))
+                using (var host = new TopBarHost(file, () => { }, Mine, guard: false, watchGames: false))
                 {
                     Assert.True(Until(() => host.Windows.Count > 0 && host.Workspaces?.States(screen.DeviceName)[0].WindowCount == 2),
                         $"Bars {host.Windows.Count} on {string.Join(",", host.Windows.Select(bar => bar.Monitor))}; expected {screen.DeviceName}; "
@@ -172,7 +172,7 @@ public sealed class TopBarDesktopTests
                 var frames = new NativeWindowFrames();
                 var monitor = System.Windows.Forms.Screen.PrimaryScreen!.DeviceName;
                 System.Drawing.Rectangle[] before;
-                using (var host = new TopBarHost(file, () => { }, Mine, guard: false))
+                using (var host = new TopBarHost(file, () => { }, Mine, guard: false, watchGames: false))
                 {
                     // Docking the bar makes Windows move some windows itself.
                     Pump(TimeSpan.FromSeconds(3));

@@ -193,6 +193,16 @@
                         <CheckBox Style="{StaticResource SwitchStyle}" x:Name="MinimizedToggle" HorizontalAlignment="Right" VerticalAlignment="Center"
                                   AutomationProperties.Name="Start in tray" Checked="Toggle_Changed" Unchecked="Toggle_Changed"/>
                     </Grid>
+                    <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,22,0,22"/>
+                    <TextBlock Text="Shortcuts" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,14"/>
+                    <Grid MinHeight="34">
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,62,0">
+                            <TextBlock Text="Pause in games" FontSize="{StaticResource TypeBody}"/>
+                            <TextBlock Text="While a game or full-screen app is in front, it gets the keys instead of Belie" Style="{StaticResource HintText}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <CheckBox Style="{StaticResource SwitchStyle}" x:Name="GamePauseToggle" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  AutomationProperties.Name="Pause shortcuts in games" Checked="Toggle_Changed" Unchecked="Toggle_Changed"/>
+                    </Grid>
                 </StackPanel>
                 </Border></Popup>
                 </Grid>

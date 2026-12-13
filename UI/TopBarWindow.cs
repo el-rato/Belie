@@ -371,7 +371,7 @@ internal sealed class TopBarWindow : Window
     private static readonly Dictionary<uint, bool> BelieProcesses = new();
     private static readonly string OwnName = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
 
-    private static bool IsBelie(uint process)
+    internal static bool IsBelie(uint process)
     {
         if (process == Environment.ProcessId) return true;
         if (BelieProcesses.TryGetValue(process, out var known)) return known;

@@ -151,8 +151,12 @@ internal partial class MainWindow : Window
 
     private void OnLoaded(object? sender, RoutedEventArgs e)
     {
+        // Showing each switch raises its change, which must not save the ones not shown yet.
+        _showingToggles = true;
         AutostartToggle.IsChecked = AutostartManager.IsEnabled();
         MinimizedToggle.IsChecked = _settings.StartMinimizedToTray;
+        GamePauseToggle.IsChecked = _settings.PauseKeysInGames;
+        _showingToggles = false;
         LoadGlassChoice();
         BuildRail();
         _loadingDraft = false;

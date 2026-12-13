@@ -34,8 +34,22 @@ internal sealed class WorkspaceKeys : IDisposable
         _now = now ?? (() => Environment.TickCount64);
     }
 
+    private bool _paused;
+    private TopBarSettings? _last;
+
+    /// <summary>Hands the keys back while a game or full-screen app is in front, and takes them again after.</summary>
+    public void Pause(bool paused)
+    {
+        if (_paused == paused) return;
+        _paused = paused;
+        if (paused) { Dispose(); _applied = default; }
+        else if (_last != null) Apply(_last);
+    }
+
     public void Apply(TopBarSettings settings)
     {
+        _last = settings;
+        if (_paused) return;
         var wanted = (settings.WorkspacesEnabled ? settings.Shortcuts : WorkspaceShortcutModifier.None, settings.WorkspaceCount);
         if (wanted == _applied) return;
         _applied = wanted;

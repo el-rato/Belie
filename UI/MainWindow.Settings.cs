@@ -144,9 +144,11 @@ internal partial class MainWindow
         }
     }
 
+    private bool _showingToggles;
+
     private void Toggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded)
+        if (!IsLoaded || _showingToggles)
         {
             return;
         }
@@ -159,6 +161,7 @@ internal partial class MainWindow
             AutostartToggle.IsChecked = AutostartManager.IsEnabled();
         }
         _settings.StartMinimizedToTray = MinimizedToggle.IsChecked == true;
+        _settings.PauseKeysInGames = GamePauseToggle.IsChecked == true;
         try
         {
             _settingsStore.Save(_settings);
