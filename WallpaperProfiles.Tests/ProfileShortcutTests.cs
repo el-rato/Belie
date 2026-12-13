@@ -154,6 +154,75 @@ public sealed class ProfileShortcutTests
     }
 
     [Fact]
+    public void AGameInFrontGetsTheKeysUntilItLeaves()
+    {
+        var profile = new WallpaperProfile { Name = "Focus", KeyboardShortcut = "Ctrl+Alt+1" };
+        var other = new WallpaperProfile { Name = "Evening" };
+        var hotkeys = new Hotkeys();
+        Guid? active = null;
+        using var manager = new ProfileShortcutManager(() => new[] { profile, other }, _ => { }, () => { }, id => active = id, hotkeys);
+        var wallpaperHotkeys = new Hotkeys();
+        var settings = new AppSettings();
+        using var wallpaperKeys = new WallpaperKeys(_ => { }, () => wallpaperHotkeys);
+        wallpaperKeys.Apply(settings);
+        Assert.Equal(3, wallpaperHotkeys.Registered.Count);
+
+        bool game = false, enabled = true;
+        using var guard = new GameGuard(() => enabled, paused => { manager.IsPaused = paused; wallpaperKeys.Pause(paused, settings); },
+            () => game, watch: false);
+        guard.Check(); Assert.False(guard.Paused); Assert.Single(hotkeys.Registered);
+
+        game = true; guard.Check();
+        Assert.True(guard.Paused); Assert.Empty(hotkeys.Registered); Assert.Empty(wallpaperHotkeys.Registered);
+        manager.Reload(); wallpaperKeys.Apply(settings);
+        Assert.Empty(hotkeys.Registered); Assert.Empty(wallpaperHotkeys.Registered);
+        // Keys picked meanwhile are kept, and taken once the game leaves.
+        Assert.True(manager.TryAssign(other.Id, "Ctrl+Alt+2", out _)); Assert.Empty(hotkeys.Registered);
+
+        game = false; guard.Check();
+        Assert.False(guard.Paused); Assert.Equal(2, hotkeys.Registered.Count); Assert.Equal(3, wallpaperHotkeys.Registered.Count);
+        hotkeys.Press("Ctrl+Alt+2"); Assert.Equal(other.Id, active);
+
+        // Turned off, a game does not take them.
+        enabled = false; game = true; guard.Check();
+        Assert.False(guard.Paused); Assert.Equal(2, hotkeys.Registered.Count);
+    }
+
+    [Fact]
+    public void WorkspaceKeysAreHandedToAGameToo()
+    {
+        var taken = new Dictionary<string, object>();
+        var opened = new List<int>();
+        SharedHotkeys? hotkeys = null;
+        using var keys = new WorkspaceKeys(() => hotkeys = new SharedHotkeys(taken), (index, _) => opened.Add(index), _ => { });
+        var settings = new TopBarSettings { Enabled = true, WorkspacesEnabled = true, WorkspaceCount = 2 };
+        keys.Apply(settings);
+        Assert.Contains("Alt+1", taken.Keys);
+
+        keys.Pause(true); Assert.Empty(taken);
+        // Changes to the bar meanwhile are kept for when the game leaves.
+        settings.WorkspaceCount = 3; keys.Apply(settings); keys.Retry(); Assert.Empty(taken);
+        keys.Pause(false);
+        Assert.Contains("Alt+3", taken.Keys);
+        hotkeys!.Press("Alt+3"); Assert.Equal(3, Assert.Single(opened));
+    }
+
+    [Fact]
+    public void TheBarReadsThePauseSettingFromTheAppsFile()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "belie-pause-" + Guid.NewGuid() + ".json");
+        try
+        {
+            var enabled = GameGuard.SettingIn(file);
+            Assert.True(enabled());
+            new SettingsStore(file).Save(new AppSettings { PauseKeysInGames = false });
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
+            Assert.False(enabled());
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void FailedSaveKeepsPreviousShortcut()
     {
         var profile = new WallpaperProfile { KeyboardShortcut = "Ctrl+Alt+1" };

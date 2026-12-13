@@ -21,6 +21,7 @@ internal partial class App : System.Windows.Application
     private MainWindow? _main;
     private ProfileShortcutManager? _profileShortcuts;
     private WallpaperKeys? _wallpaperKeys;
+    private GameGuard? _gameGuard;
     private LockScreenService? _lockScreen;
     private WallpaperSwitcher? _switcher;
     private EventWaitHandle[] _wallpaperEvents = Array.Empty<EventWaitHandle>();
@@ -201,6 +202,12 @@ internal partial class App : System.Windows.Application
 
             _wallpaperKeys = new WallpaperKeys(ChangeWallpaper);
             _wallpaperKeys.Apply(settings);
+            // Games get the keys while they are in front.
+            _gameGuard = new GameGuard(() => settings.PauseKeysInGames, paused =>
+            {
+                if (_profileShortcuts != null) _profileShortcuts.IsPaused = paused;
+                _wallpaperKeys?.Pause(paused, settings);
+            });
 
             try { DesktopCanvasProcess.Start(DesktopCanvasProcess.DefaultFile); }
             catch (Exception ex) { Logger.Error("Restoring desktop widgets failed.", ex); }
@@ -477,6 +484,7 @@ internal partial class App : System.Windows.Application
         _updateCancellation.Cancel();
         Logger.Info("Shutting down.");
         if (_profileShortcuts != null && _coordinator != null) _coordinator.StateChanged -= _profileShortcuts.Reload;
+        _gameGuard?.Dispose();
         _profileShortcuts?.Dispose();
         _wallpaperKeys?.Dispose();
         _lockScreen?.Dispose();

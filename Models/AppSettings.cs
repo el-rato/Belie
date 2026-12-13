@@ -73,6 +73,8 @@ public class AppSettings
     public string SwitcherKeys { get; set; } = "Ctrl+Alt+W";
     public string NextWallpaperKeys { get; set; } = "Ctrl+Alt+PageDown";
     public string PreviousWallpaperKeys { get; set; } = "Ctrl+Alt+PageUp";
+    /// <summary>Lets go of profile and wallpaper shortcuts while a game or another full-screen app is in front, so it gets the keys.</summary>
+    public bool PauseKeysInGames { get; set; } = true;
 
     public bool StartWithWindows { get; set; }
 

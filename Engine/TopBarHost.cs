@@ -39,6 +39,7 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
     private readonly CancellationTokenSource _cancel = new();
     private readonly WindowEvents _events;
     private readonly WorkspaceKeys _keys;
+    private readonly GameGuard? _games;
     private readonly BarScripts _scripts = new();
     private readonly FileSystemWatcher? _files;
     private readonly DispatcherTimer _reload = new() { Interval = TimeSpan.FromMilliseconds(150) };
@@ -59,11 +60,14 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
     internal IReadOnlyCollection<TopBarWindow> Windows => _windows.Values;
     internal SceneOverlay? Scene(string monitor) => _scenes.GetValueOrDefault(monitor);
 
-    public TopBarHost(string file, Action exit, Func<DesktopWindow, bool>? only = null, Func<IProfileHotkeys>? hotkeys = null, bool guard = true)
+    public TopBarHost(string file, Action exit, Func<DesktopWindow, bool>? only = null, Func<IProfileHotkeys>? hotkeys = null, bool guard = true,
+        bool watchGames = true)
     {
         _store = new TopBarStore(file);
         _exit = exit;
         _keys = new WorkspaceKeys(hotkeys ?? (() => new NativeProfileHotkeys()), OpenByKey, SendWindow);
+        // Games get Alt and a number while they are in front, as they do the app's own shortcuts.
+        if (watchGames) _games = new GameGuard(GameGuard.SettingIn(AppPaths.SettingsFile), _keys.Pause);
         _mutex = LocalIpc.Mutex(true, TopBarProcess.MutexName(file), out var first);
         if (!first) { _mutex.Dispose(); throw new InvalidOperationException("The top bar is already running."); }
         _stop = LocalIpc.Event(EventResetMode.AutoReset, TopBarProcess.MutexName(file) + ".Stop");
@@ -596,6 +600,7 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         _workspaces?.Dispose();
         foreach (var scene in _scenes.Values) scene.Dispose();
         _events.Dispose();
+        _games?.Dispose();
         _keys.Dispose();
         _scripts.Dispose(); _files?.Dispose(); _reload.Stop();
         _stopWait.Unregister(null); _changeWait.Unregister(null); _commandWait.Unregister(null); _handoffWait.Unregister(null);

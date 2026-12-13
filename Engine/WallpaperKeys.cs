@@ -23,8 +23,18 @@ internal sealed class WallpaperKeys : IDisposable
     /// <summary>Why some keys do not work, or empty.</summary>
     public string Problem => string.Join(" ", _problems.Values);
 
+    private bool _paused;
+    /// <summary>Hands the keys back while a game or full-screen app is in front, and takes them again after.</summary>
+    public void Pause(bool paused, AppSettings settings)
+    {
+        if (_paused == paused) return;
+        _paused = paused;
+        if (paused) Dispose(); else Apply(settings);
+    }
+
     public void Apply(AppSettings settings)
     {
+        if (_paused) return;
         var wanted = (settings.SwitcherKeys, settings.NextWallpaperKeys, settings.PreviousWallpaperKeys);
         // Keys another app held may have become free.
         if (wanted == _applied && _problems.Count == 0) return;

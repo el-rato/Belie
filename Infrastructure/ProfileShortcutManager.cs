@@ -49,21 +49,25 @@ internal sealed class ProfileShortcutManager : IDisposable
     private readonly Dictionary<Guid, int> _workspaces = new();
     private readonly Func<KeyGesture, int?> _workspaceFor;
     private int _nextId;
-    private bool _isCapturing;
+    private bool _isCapturing, _isPaused;
+    /// <summary>While keys are being typed into a shortcut box, so they reach it.</summary>
     public bool IsCapturing
     {
         get => _isCapturing;
-        set
-        {
-            if (_isCapturing == value) return;
-            _isCapturing = value;
-            if (value)
-            {
-                foreach (var binding in _bindings.Values) _hotkeys.Unregister(binding.Id);
-                _bindings.Clear();
-            }
-            else Reload();
-        }
+        set { if (_isCapturing != value) { _isCapturing = value; Released(); } }
+    }
+    /// <summary>While a game or full-screen app is in front, so it gets the keys.</summary>
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set { if (_isPaused != value) { _isPaused = value; Released(); } }
+    }
+    private bool Holding => !_isCapturing && !_isPaused;
+    private void Released()
+    {
+        if (Holding) { Reload(); return; }
+        foreach (var binding in _bindings.Values) _hotkeys.Unregister(binding.Id);
+        _bindings.Clear();
     }
 
     /// <param name="workspaceFor">The workspace the top bar opens with these keys. The bar then holds them, and reports when they are pressed.</param>
@@ -109,7 +113,7 @@ internal sealed class ProfileShortcutManager : IDisposable
     }
     public void Reload()
     {
-        if (IsCapturing) return;
+        if (!Holding) return;
         var profiles = _profiles();
         foreach (var (id, binding) in _bindings.ToArray())
             if (!profiles.Any(p => p.Id == id && p.KeyboardShortcut == binding.Shortcut) || WorkspaceFor(binding.Shortcut) != null)
@@ -149,7 +153,8 @@ internal sealed class ProfileShortcutManager : IDisposable
         _bindings.TryGetValue(profileId, out var previous);
         if (previous?.Shortcut == shortcut) return true;
         var workspace = gesture == null ? null : _workspaceFor(gesture);
-        var newId = gesture == null || workspace != null ? 0 : NextId();
+        // While a game has the keys they are only saved, and taken when it leaves.
+        var newId = gesture == null || workspace != null || _isPaused ? 0 : NextId();
         if (newId != 0 && !_hotkeys.Register(newId, gesture!))
         { error = "Another app is using this shortcut. Choose another combination."; return false; }
         var copy = JsonSerializer.Deserialize<WallpaperProfile>(JsonSerializer.Serialize(profile))!;
@@ -172,7 +177,7 @@ internal sealed class ProfileShortcutManager : IDisposable
     }
     private void Pressed(int id)
     {
-        if (IsCapturing) return;
+        if (!Holding) return;
         foreach (var (profileId, binding) in _bindings)
             if (binding.Id == id) { _activate(profileId); return; }
     }
