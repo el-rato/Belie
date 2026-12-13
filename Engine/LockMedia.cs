@@ -14,10 +14,17 @@ internal static class LockMedia
     /// <summary>Whether something was paused for the lock screen in this process, so the card still shows it.</summary>
     public static bool PausedSomething { get; private set; }
 
+    /// <summary>
+    /// The music was played, paused or skipped from the lock screen's own controls. Then what happens to it is the
+    /// person's choice, and unlocking does not play again what was paused at the start.
+    /// </summary>
+    public static bool TakenOver { get; set; }
+
     /// <summary>Pauses every session that is playing. Returns the apps that were paused.</summary>
     public static async Task<IReadOnlyList<string>> PauseAsync()
     {
         var paused = new List<string>();
+        TakenOver = false;
         try
         {
             using var cancel = new CancellationTokenSource(Patience);
@@ -41,7 +48,7 @@ internal static class LockMedia
     public static async Task ResumeAsync(IReadOnlyList<string> apps)
     {
         PausedSomething = false;
-        if (apps.Count == 0) return;
+        if (apps.Count == 0 || TakenOver) return;
         try
         {
             using var cancel = new CancellationTokenSource(Patience);

@@ -121,6 +121,8 @@ public class LockScreenSettings
     public bool ShowNowPlaying { get; set; } = true;
     /// <summary>Pause music and videos while the lock screen is up, and play them again afterwards.</summary>
     public bool PauseMedia { get; set; } = true;
+    /// <summary>Mute other apps while the lock screen is up, so calls and notifications ring silently, and unmute them afterwards.</summary>
+    public bool MuteSounds { get; set; } = true;
     /// <summary>Turn the screen black and stop drawing after a minute with nobody there.</summary>
     public bool GoDark { get; set; } = true;
     /// <summary>Put the other apps into Windows' efficiency mode after ten minutes locked, and back on unlock.</summary>

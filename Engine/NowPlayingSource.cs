@@ -231,7 +231,10 @@ internal sealed class WindowsNowPlayingSource : INowPlayingSource
         };
     }
 
-    private static string PlayerName(string id)
+    /// <summary>The app the controls act on, as Windows names it; null with nothing playing.</summary>
+    internal string? AppId => _disposed ? null : _session?.SourceAppUserModelId;
+
+    internal static string PlayerName(string id)
     {
         var name = id.Split('!')[0];
         var package = name.IndexOf('_');
