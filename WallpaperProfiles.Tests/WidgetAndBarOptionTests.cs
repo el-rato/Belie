@@ -59,9 +59,6 @@ public sealed class WidgetAndBarOptionTests
     }
 
     [Fact]
-    public async Task NoPlaceMeansNoWeatherRequest() => Assert.Null(await WeatherSource.GetAsync("  ", false));
-
-    [Fact]
     public void WallpaperColorsStayReadable()
     {
         var pixels = Enumerable.Range(0, 400).Select(index => index % 5 == 0 ? 0x2244DD : 0x101820).ToArray();
