@@ -1,5 +1,22 @@
 # Belie patch notes
 
+## [5.2.5] - 2026-12-14 - Games keep their keys, and a quiet lock screen
+
+### Added
+
+- **Games get their keys back.** While a game or another full-screen app is in front, Belie lets go of its profile, wallpaper and workspace shortcuts, so keys like Ctrl+Alt+1 or Alt+2 reach the game. They work again as soon as you leave it. Turn this off with **Settings → Shortcuts → Pause in games**.
+- **The lock screen keeps other apps quiet.** Calls, notifications and other sounds stay silent while it is up, and come back when it goes away. Apps you had muted yourself stay muted. Turn this off with **Silence other apps** on the lock screen's settings.
+- **The lock screen follows your wallpaper's colors.** When a slideshow or a profile change brings a wallpaper with another accent, the lock screen fades over to its colors. It waits while you are typing your password.
+
+### Fixed
+
+- **Music you control on the lock screen stays the way you left it.** If you play, pause or skip from the lock screen, unlocking no longer starts again what was paused when it came up.
+- **The lock screen keys work with the screensaver off.** Showing the lock screen now works with **Keys only** too.
+- **A smoother lock screen.** Its glows no longer make the screen stutter on laptops with built-in graphics.
+- **Apps are not left slowed down.** Unlocking while Belie was putting apps into efficiency mode now puts them straight back.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.2.4] - 2026-12-10 - A top bar that keeps out of the way
 
 ### Fixed
