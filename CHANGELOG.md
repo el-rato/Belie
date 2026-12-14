@@ -1,5 +1,13 @@
 # Belie patch notes
 
+## [5.2.6] - 2026-12-14 - Keys only means keys only
+
+### Fixed
+
+- **The lock screen waits for your keys again.** With **Show after idle** set to **Keys only**, using the lock screen keys once could leave Windows showing the lock screen every time the computer sat idle, until Belie restarted. The keys now bring up the lock screen without changing Windows' screensaver setting, so it only appears when you ask for it.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.2.5] - 2026-12-14 - Games keep their keys, and a quiet lock screen
 
 ### Added
