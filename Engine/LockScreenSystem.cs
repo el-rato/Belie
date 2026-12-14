@@ -184,28 +184,31 @@ internal static class LockScreenSystem
     }
 
     /// <summary>
-    /// Starts the screensaver now, the same way Windows does when the computer is idle. Windows ignores the request while
-    /// the screensaver is off, as it is with "Keys only", so then it is switched on for this one start and off again once
-    /// it runs (saved too, since Windows reads the saved one). Should Windows still not start it, the screensaver is
-    /// started directly; Windows then does not lock afterwards, which Belie's own password and privacy modes never need.
+    /// Shows the lock screen now. With an idle time it is started as the screensaver, the same way Windows does when the
+    /// computer is idle. With "Keys only" the screensaver is off, and Windows ignores the request then, so the lock screen
+    /// is started directly instead. Windows' setting is never switched on for it: Windows refuses to switch it off again
+    /// while the lock screen is up, and left on it would show the lock screen whenever the computer is idle. Started
+    /// directly, the lock screen still locks Windows on the way out when Windows is to ask for the password.
     /// </summary>
     public static async Task StartScreenSaver()
     {
         const int SysCommand = 0x0112, ScreenSave = 0xF140;
-        const uint GetActive = 0x0010, SetActive = 0x0011, GetRunning = 0x0072, Save = 0x0001;
-        var active = GetFlag(GetActive);
-        Logger.Info($"Showing the lock screen (screensaver {(active ? "on" : "off, switched on for this once")}).");
-        if (!active) SystemParametersInfo(SetActive, 1, IntPtr.Zero, Save);
-        var running = false;
-        try
+        const uint GetActive = 0x0010, GetRunning = 0x0072;
+        if (!GetFlag(GetActive))
         {
-            PostMessage(GetDesktopWindow(), SysCommand, (IntPtr)ScreenSave, IntPtr.Zero);
-            for (var waited = 0; !(running = GetFlag(GetRunning)) && waited < 3000; waited += 50) await Task.Delay(50);
+            Logger.Info("Showing the lock screen (screensaver off, so started directly).");
+            StartDirectly();
+            return;
         }
-        finally { if (!active) SystemParametersInfo(SetActive, 0, IntPtr.Zero, Save); }
-        if (running) return;
+        Logger.Info("Showing the lock screen as the screensaver.");
+        PostMessage(GetDesktopWindow(), SysCommand, (IntPtr)ScreenSave, IntPtr.Zero);
+        for (var waited = 0; !GetFlag(GetRunning) && waited < 3000; waited += 50) await Task.Delay(50);
+        if (GetFlag(GetRunning)) return;
         Logger.Warn("Windows did not start the screensaver, so it is started directly.");
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ScreenSaverPath, "/s") { UseShellExecute = false });
+        StartDirectly();
+
+        static void StartDirectly() =>
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ScreenSaverPath, "/s") { UseShellExecute = false });
 
         static bool GetFlag(uint action)
         {
