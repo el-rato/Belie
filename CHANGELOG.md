@@ -1,5 +1,17 @@
 # Belie patch notes
 
+## [5.2.7] - 2026-12-15 - Room for your laptop's graphics switch
+
+### Fixed
+
+- **Your laptop can change graphics mode while Belie runs.** Once Belie had shown a window, it kept the built-in graphics chip busy until it quit, even sitting in the tray. That could stop a laptop's graphics switch, such as Lenovo Vantage's **GPU Working Mode** on **Auto**, from changing mode. Belie now lets go of the graphics card whenever none of its windows is open, and takes it back the moment one opens.
+
+### Added
+
+- **Turn off finding the subject.** BiRefNet, the optional model that finds the subject in your wallpapers, wakes your separate graphics card while it works. A new switch, **Cut out new wallpapers with BiRefNet** in **Settings → Transitions**, turns it off without deleting the download. Wallpapers already cut out keep their outline, and turning it back on cuts out the rest.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.2.6] - 2026-12-14 - Keys only means keys only
 
 ### Fixed
