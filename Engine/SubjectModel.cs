@@ -42,6 +42,28 @@ internal static class SubjectModel
     public static event Action<int>? Progress;
     public static int Pending => Waiting.Count;
 
+    private static volatile bool _on = true;
+
+    /// <summary>
+    /// Off, nothing new is cut out and the model lets go of the graphics card once the picture it is on is done.
+    /// Saved cut-outs are still used.
+    /// </summary>
+    public static bool IsOn
+    {
+        get => _on;
+        set
+        {
+            _on = value;
+            if (value) return;
+            Waiting.Clear(); Queued.Clear();
+            Progress?.Invoke(0);
+            // A worker still running lets the session go itself when it finds the queue empty. Waiting on it here could
+            // hold up the window for as long as a picture takes.
+            if (_worker is { IsAlive: true }) return;
+            lock (Gate) if (_worker is not { IsAlive: true }) { _session?.Dispose(); _session = null; }
+        }
+    }
+
     public static async Task DownloadAsync(IProgress<double> progress, CancellationToken token)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
@@ -102,7 +124,7 @@ internal static class SubjectModel
     /// <summary>Cuts out the pictures that have no cut-out yet, one at a time, in the background.</summary>
     public static void Warm(IEnumerable<string> paths)
     {
-        if (!IsInstalled) return;
+        if (!IsInstalled || !IsOn) return;
         foreach (var path in paths)
         {
             if (!WallpaperEngine.IsImageFile(path) || !File.Exists(path) || Cached(path) != null || !Queued.TryAdd(path, 0)) continue;
@@ -118,7 +140,7 @@ internal static class SubjectModel
 
     private static void Work()
     {
-        while (Waiting.TryDequeue(out var path))
+        while (IsOn && Waiting.TryDequeue(out var path))
         {
             try
             {
@@ -138,7 +160,7 @@ internal static class SubjectModel
         // The model holds hundreds of megabytes; nothing needs it until the next picture.
         lock (Gate)
         {
-            if (!Waiting.IsEmpty) { _worker = new Thread(Work) { IsBackground = true, Name = "SubjectModel", Priority = ThreadPriority.BelowNormal }; _worker.Start(); return; }
+            if (IsOn && !Waiting.IsEmpty) { _worker = new Thread(Work) { IsBackground = true, Name = "SubjectModel", Priority = ThreadPriority.BelowNormal }; _worker.Start(); return; }
             _session?.Dispose(); _session = null;
         }
         MemoryTrim.Soon();

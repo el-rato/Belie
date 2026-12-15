@@ -46,6 +46,11 @@ public class AppSettings
     public double TransitionAngle { get; set; } = 30;
     /// <summary>How much the old wallpaper darkens while the outline is drawn.</summary>
     public double TransitionDim { get; set; } = .45;
+    /// <summary>
+    /// Whether the downloaded subject model cuts out new wallpapers. It wakes the graphics card while it works, which a
+    /// laptop switching graphics modes on its own may not want. Pictures cut out already keep their cut-outs.
+    /// </summary>
+    public bool SubjectModelOn { get; set; } = true;
 
     internal TransitionOptions Transition => new(WallpaperTransition, TransitionSeconds, TransitionCell, TransitionGlow, TransitionGlowColor, TransitionGlowLength, TransitionAngle, TransitionDim);
 

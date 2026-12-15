@@ -186,6 +186,15 @@ public sealed partial class LibraryWindowTests
         Assert.Equal(new TransitionOptions(WallpaperTransitionStyle.Wave, 3, 12, false, "#FF0000", .05, 90), settings.Load().Transition);
         Find<TextBox>(transitions, "TransitionGlowColor").Text = "";
         Assert.True(transitions.SaveNow());
+        // Turning the subject model off is saved and stops it at once; on again, it cuts out what is left.
+        Find<CheckBox>(transitions, "SubjectModelOn").IsChecked = false;
+        Assert.True(transitions.SaveNow());
+        Assert.False(settings.Load().SubjectModelOn);
+        Assert.False(SubjectModel.IsOn);
+        Find<CheckBox>(transitions, "SubjectModelOn").IsChecked = true;
+        Assert.True(transitions.SaveNow());
+        Assert.True(settings.Load().SubjectModelOn);
+        Assert.True(SubjectModel.IsOn);
 
         var export = Environment.GetEnvironmentVariable("BELIE_TOPBAR_EXPORT");
         foreach (var (name, page) in new (string, System.Windows.Controls.UserControl)[] { ("bar", bar), ("workspaces", spaces), ("transitions", transitions) })

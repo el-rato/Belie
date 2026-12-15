@@ -163,12 +163,14 @@ internal partial class App : System.Windows.Application
 
             var settingsStore = new SettingsStore(AppPaths.SettingsFile);
             ConfigureRendering(interactiveShell: true);
+            GraphicsRelease.Start(); // Sitting in the tray must not stop the laptop changing graphics mode.
             _exitEvent = LocalIpc.Event(EventResetMode.AutoReset, @"Local\Belie.Exit");
             _canvasActivateEvent = LocalIpc.Event(EventResetMode.AutoReset, @"Local\Belie.Canvas.Open");
             _barSettingsEvent = LocalIpc.Event(EventResetMode.AutoReset, TopBarProcess.SettingsEventName);
             _barProfileEvent = LocalIpc.Event(EventResetMode.AutoReset, TopBarProcess.ProfileEventName);
             _wallpaperEvents = Enum.GetValues<WallpaperAction>().Select(action => LocalIpc.Event(EventResetMode.AutoReset, TopBarProcess.WallpaperEventName(action))).ToArray();
             var settings = settingsStore.Load();
+            SubjectModel.IsOn = settings.SubjectModelOn;
             UiAppearance.Glass = ShellStore.Default.Load().Glass;
             UiAppearance.Apply(settings.UiTheme);
             UserThemes.Start(); // The person's own themes, which may include the one just asked for.
@@ -434,8 +436,8 @@ internal partial class App : System.Windows.Application
     internal static void ConfigureRendering(bool interactiveShell)
     {
         // Keep the background widget process lean without forcing the interactive shell to render on the CPU.
-        // The main window must never be switched to the CPU later: a see-through window drawn without the
-        // graphics card stutters on every hover and scroll.
+        // A showing window must never be switched to the CPU: a see-through window drawn without the graphics card
+        // stutters on every hover and scroll. GraphicsRelease does it only while no window shows.
         System.Windows.Media.RenderOptions.ProcessRenderMode = interactiveShell
             ? System.Windows.Interop.RenderMode.Default
             : System.Windows.Interop.RenderMode.SoftwareOnly;
