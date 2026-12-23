@@ -105,6 +105,8 @@ internal sealed partial class WallpaperTransition
             });
             // Into its place at once, before the slower setup below: unless it is meant to be, it must never be seen above other windows.
             Stack(Handle, bounds, onTop, show: false);
+            try { gpu.Hold(); }
+            catch { DestroyHandle(); throw; }
             try
             {
                 NativeMethods.SetLayeredWindowAttributes(Handle, 0, 255, NativeMethods.LWA_ALPHA);
@@ -194,6 +196,7 @@ internal sealed partial class WallpaperTransition
                 _frameView?.Dispose(); _frameTarget?.Dispose(); _frame?.Dispose();
                 _gpu.Context.ClearState();
             }
+            _gpu.LetGo();
             DestroyHandle();
         }
     }

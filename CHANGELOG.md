@@ -33,6 +33,7 @@
 ### Fixed
 
 - **Belie stays out of the way of games.** A timed wallpaper change could play its transition in the middle of a game, when the game seemed gone for a moment. It now waits until you have really left the game, and prepares nothing before then. The top bar and desktop widgets also rest while a full-screen app covers them: no readings, music, sound or drawing until you come back.
+- **The graphics card is really let go in the tray.** 5.2.7 meant to free it whenever no Belie window is open, so a laptop can change its graphics mode, but could keep holding it once its windows had closed. It now frees it every time.
 
 ### Removed
 

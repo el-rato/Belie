@@ -168,7 +168,7 @@ internal sealed class WallpaperCoordinator : IDisposable
     {
         if (_profiles.FirstOrDefault(profile => profile.Id == profileId) is not { } profile || _live.IsActive || _iconSafeLive.IsActive
             || WallpaperEngine.IsVideoFile(path)) return;
-        _transition.Ready(path, profile.FitMode, _settings.TransitionFor(profile.Id, Random.Shared));
+        _transition.Ready(path, profile.FitMode, _settings.TransitionFor(profile.Id, Random.Shared), holdCard: true);
     }
 
     /// <summary>The switcher closed without a pick.</summary>

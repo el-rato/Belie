@@ -402,6 +402,8 @@ internal sealed class LockScreenWindow : Window
         var self = System.Diagnostics.Process.GetCurrentProcess();
         // Getting ready is no hurry: whatever the person is doing comes first.
         try { self.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal; } catch (Exception) { }
+        // It may wait for days, and drawing itself once to get ready would otherwise keep the graphics card all that time.
+        GraphicsRelease.Start();
         var dispatcher = app.Dispatcher;
         var shown = false;
         _ = owner.WaitForExitAsync().ContinueWith(_ => dispatcher.BeginInvoke(() => { if (!shown) app.Shutdown(); }), TaskScheduler.Default);

@@ -69,6 +69,8 @@ internal sealed partial class WallpaperTransition : IDisposable
         public Task<List<Scene>?> Scenes = Task.FromResult<List<Scene>?>(null);
         /// <summary>Played, so it is no longer this one's to dispose.</summary>
         public bool Taken;
+        /// <summary>The graphics card, kept open for it. Set before <see cref="Scenes"/> completes.</summary>
+        public Gpu.GpuDevice? Card;
         public bool Matches(string path, FitMode fit) => Fit == fit && string.Equals(Path, path, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -82,7 +84,9 @@ internal sealed partial class WallpaperTransition : IDisposable
     /// Starts preparing the transition to a picture that may be chosen soon, as one looked at in the switcher, so that
     /// it can start the moment it is. Only the newest is kept, and one is prepared at a time.
     /// </summary>
-    public void Ready(string path, FitMode fit, TransitionOptions options)
+    /// <param name="holdCard">Keeps the graphics card open for it, as opening it takes a fifth of a second. Only for something on
+    /// screen, as the switcher: a change waiting for a game to be left may wait for hours, and the card must be free meanwhile.</param>
+    public void Ready(string path, FitMode fit, TransitionOptions options, bool holdCard = false)
     {
         if (_disposed || !Shows(options) || path.Length == 0) return;
         lock (_gate)
@@ -91,7 +95,7 @@ internal sealed partial class WallpaperTransition : IDisposable
             var before = _ready;
             var next = new Readying(path, fit, CurrentWallpaper().Path);
             _ready = next;
-            next.Scenes = Follow(before, next, options);
+            next.Scenes = Follow(before, next, options, holdCard);
         }
     }
 
@@ -103,12 +107,24 @@ internal sealed partial class WallpaperTransition : IDisposable
         if (left != null) _ = Drop(left);
     }
 
-    private async Task<List<Scene>?> Follow(Readying? before, Readying next, TransitionOptions options)
+    private async Task<List<Scene>?> Follow(Readying? before, Readying next, TransitionOptions options, bool holdCard)
     {
         if (before != null) await Drop(before);
         // Passed over for a newer one while it waited.
         lock (_gate) if (_ready != next && !next.Taken) return null;
-        try { return await Prepare(() => Load(next.Path, next.Fit, options)); }
+        try
+        {
+            return await Prepare(() =>
+            {
+                var scenes = Load(next.Path, next.Fit, options);
+                if (holdCard && scenes is { Count: > 0 } && Gpu.GpuStyles.Uses(scenes[0].Options.Style) && Gpu.GpuDevice.Shared is { } card)
+                {
+                    card.Hold();
+                    next.Card = card;
+                }
+                return scenes;
+            });
+        }
         catch (Exception ex) { Logger.Warn("A transition could not be prepared ahead: " + ex.Message); return null; }
     }
 
@@ -117,6 +133,7 @@ internal sealed partial class WallpaperTransition : IDisposable
         List<Scene>? scenes = null;
         try { scenes = await left.Scenes; } catch { }
         lock (_gate) if (left.Taken) return;
+        left.Card?.LetGo();
         if (scenes != null) Dispose(scenes);
     }
 
@@ -133,6 +150,7 @@ internal sealed partial class WallpaperTransition : IDisposable
         }
         List<Scene>? scenes = null;
         try { scenes = await ready.Scenes; } catch { }
+        ready.Card?.LetGo(); // It stays open for a while yet, and playing holds it again.
         if (scenes != null && !string.Equals(ready.Old, CurrentWallpaper().Path, StringComparison.OrdinalIgnoreCase))
         {
             Dispose(scenes); // The wallpaper changed meanwhile, so it starts from the wrong picture.

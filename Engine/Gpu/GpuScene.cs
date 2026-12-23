@@ -43,13 +43,18 @@ internal sealed class GpuScene : IDisposable
         IntPtr next, int nextStride, Color accent, Color light, float seed, TransitionField? field)
     {
         _gpu = gpu; _style = style; Width = width; Height = height;
-        gpu.Prepare(style);
-        lock (gpu.Gate)
+        gpu.Hold();
+        try
         {
-            (_old, _oldView) = old();
-            (_new, _newView) = gpu.Picture(next, nextStride, width, height);
-            if (field?.Mask is { } mask) (_mask, _maskView) = gpu.Mask(mask, field.Columns, field.Rows);
+            gpu.Prepare(style);
+            lock (gpu.Gate)
+            {
+                (_old, _oldView) = old();
+                (_new, _newView) = gpu.Picture(next, nextStride, width, height);
+                if (field?.Mask is { } mask) (_mask, _maskView) = gpu.Mask(mask, field.Columns, field.Rows);
+            }
         }
+        catch { gpu.LetGo(); throw; }
         // Sand is drawn as one grain per few pixels; the software renderer gets fewer, larger grains.
         var across = Math.Max(16, Math.Min(gpu.Software ? 320 : 1280, width / 2));
         _constants = new FrameConstants
@@ -147,9 +152,14 @@ internal sealed class GpuScene : IDisposable
         context.PSSetShaderResources(0, new ID3D11ShaderResourceView[] { null!, null! });
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         lock (_gpu.Gate) { _oldView.Dispose(); _old.Dispose(); _newView.Dispose(); _new.Dispose(); _maskView?.Dispose(); _mask?.Dispose(); }
+        _gpu.LetGo();
     }
 }
 
@@ -164,13 +174,18 @@ internal sealed unsafe class GpuCanvas : IDisposable
     public GpuCanvas(GpuDevice gpu, int width, int height)
     {
         _gpu = gpu; _width = width; _height = height;
-        lock (gpu.Gate)
+        gpu.Hold();
+        try
         {
-            _target = gpu.Device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)width, (uint)height, 1, 1, BindFlags.RenderTarget));
-            _view = gpu.Device.CreateRenderTargetView(_target);
-            _staging = gpu.Device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)width, (uint)height, 1, 1,
-                BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read));
+            lock (gpu.Gate)
+            {
+                _target = gpu.Device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)width, (uint)height, 1, 1, BindFlags.RenderTarget));
+                _view = gpu.Device.CreateRenderTargetView(_target);
+                _staging = gpu.Device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)width, (uint)height, 1, 1,
+                    BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read));
+            }
         }
+        catch { gpu.LetGo(); throw; }
     }
 
     /// <summary>Draws a frame and copies it into <paramref name="pixels"/>: rows of 32 bits, without gaps.</summary>
@@ -190,8 +205,13 @@ internal sealed unsafe class GpuCanvas : IDisposable
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         lock (_gpu.Gate) { _view.Dispose(); _target.Dispose(); _staging.Dispose(); }
+        _gpu.LetGo();
     }
 }

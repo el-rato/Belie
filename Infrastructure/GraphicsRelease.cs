@@ -60,12 +60,30 @@ internal static class GraphicsRelease
         _timer.Start();
     }
 
+    /// <summary>
+    /// WPF only lets go of the card the next time it draws something, and with no window left it never does: measured, the
+    /// card stayed held for as long as the process ran. So one pixel is drawn into a window that is never shown.
+    /// </summary>
+    private static void DrawUnseen()
+    {
+        try
+        {
+            using var unseen = new HwndSource(new HwndSourceParameters("Belie graphics release")
+            {
+                Width = 1, Height = 1, PositionX = -32000, PositionY = -32000, WindowStyle = unchecked((int)0x80000000) // A popup, not visible.
+            });
+            unseen.RootVisual = new System.Windows.Controls.Border();
+        }
+        catch (Exception ex) { Logger.Warn("The graphics card may still be held: " + ex.Message); }
+    }
+
     private static void ReleaseIfNothingShows()
     {
         if (_released || System.Windows.Application.Current is not { } app) return;
         if (app.Windows.Cast<Window>().Any(window => window.IsVisible)) return; // Its hiding or closing asks again.
         _released = true;
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        DrawUnseen();
         Logger.Info("No window is showing; the graphics card is let go so the laptop can change graphics mode.");
     }
 }

@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using WallpaperProfiles.Engine;
 using WallpaperProfiles.Engine.Gpu;
@@ -41,6 +42,75 @@ public sealed class GpuTransitionTests
         // Slideshow changes play just above the desktop; the window was once left hidden there and drew to nobody.
         if (!GpuDevice.Available) return;
         Assert.True(WallpaperTransition.ComposedShowsAboveTheDesktop());
+    }
+
+    [Fact]
+    public void TheCardIsLetGoWhenNothingDrawsAndTakenBackForTheNext()
+    {
+        if (GpuDevice.Shared is not { } gpu) return;
+        // One reference of the test's own: once it is the last one left, the device is really closed and not just forgotten.
+        var device = gpu.Device.NativePointer;
+        Marshal.AddRef(device);
+        var left = -1;
+        try
+        {
+            Assert.True(WallpaperTransition.ComposedShowsAboveTheDesktop());
+            using var old = Picture(Color.Navy, Color.Teal);
+            using var next = Picture(Color.Orange, Color.Gold);
+            var pixels = Marshal.AllocHGlobal(Width * Height * 4);
+            try
+            {
+                using (var canvas = new GpuCanvas(gpu, Width, Height))
+                {
+                    foreach (var style in GpuStyles.All)
+                        using (var scene = GpuScene.From(gpu, style, old, next, Color.HotPink, Color.White, .37f)) canvas.Draw(scene, .5f, pixels);
+                    Assert.False(GpuDevice.CloseIfIdle()); // Still in use.
+                    Assert.Same(gpu, GpuDevice.Shared);
+                }
+            }
+            finally { Marshal.FreeHGlobal(pixels); }
+            Assert.True(GpuDevice.CloseIfIdle());
+        }
+        finally { left = Marshal.Release(device); }
+        Assert.Equal(0, left);
+        Assert.False(GpuDevice.IsOpen);
+        // Asking whether there is one must not wake it; drawing opens a new one.
+        Assert.True(GpuDevice.Available);
+        Assert.False(GpuDevice.IsOpen);
+        Assert.Throws<ObjectDisposedException>(gpu.Hold);
+        Assert.NotSame(gpu, GpuDevice.Shared);
+    }
+
+    [Fact]
+    public async Task OnlyATransitionReadiedInTheSwitcherKeepsTheCard()
+    {
+        // It is made from the wallpaper there is now, which a build machine may not have.
+        if (!GpuDevice.Available || !File.Exists(WallpaperTransition.CurrentWallpaper().Path)) return;
+        var path = Path.Combine(Path.GetTempPath(), "belie-ready-" + Guid.NewGuid().ToString("N") + ".png");
+        using (var picture = Picture(Color.Navy, Color.Teal)) picture.Save(path);
+        using var transition = new WallpaperTransition();
+        var options = new TransitionOptions(WallpaperTransitionStyle.Crosswarp);
+        async Task<bool> Within(Func<bool> met)
+        {
+            for (var i = 0; i < 100; i++) { if (met()) return true; await Task.Delay(50); }
+            return false;
+        }
+        try
+        {
+            if (!WallpaperTransition.Shows(options)) return;
+            GpuDevice.CloseIfIdle();
+            transition.Ready(path, FitMode.Fill, options, holdCard: true);
+            Assert.True(await Within(() => GpuDevice.IsOpen));
+            await Task.Delay(1500); // Past the planning, which holds the card for itself.
+            Assert.False(GpuDevice.CloseIfIdle(), "The switcher's transition should keep the card.");
+            transition.Unready();
+            Assert.True(await Within(GpuDevice.CloseIfIdle), "The card was not let go with the switcher.");
+            transition.Ready(path, FitMode.Fill, options); // As one waiting for a game to be left.
+            await Task.Delay(1500);
+            Assert.True(GpuDevice.CloseIfIdle(), "A waiting change should not keep the card.");
+            transition.Unready();
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

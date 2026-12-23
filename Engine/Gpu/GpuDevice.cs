@@ -14,13 +14,94 @@ namespace WallpaperProfiles.Engine.Gpu;
 /// <summary>
 /// The one Direct3D device the transitions share, and the shaders compiled for it.
 /// Its immediate context is not thread-safe: draw only while holding <see cref="Gate"/>.
+/// An open device keeps the graphics chip busy, and a laptop cannot change its graphics mode then (see
+/// <see cref="GraphicsRelease"/>), so it is closed a while after its last use and opened again for the next.
+/// Whatever keeps something made by it calls <see cref="Hold"/> first and <see cref="LetGo"/> last.
 /// </summary>
 internal sealed class GpuDevice
 {
-    private static readonly Lazy<GpuDevice?> Instance = new(Create, LazyThreadSafetyMode.ExecutionAndPublication);
-    /// <summary>Null when there is no Direct3D 11 at all, not even the software one.</summary>
-    public static GpuDevice? Shared => Instance.Value;
-    public static bool Available => Shared != null;
+    /// <summary>Long enough that one transition after another does not open it each time.</summary>
+    private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(10);
+    /// <summary>Guards which device is open and who holds it. May be taken while holding a device's gate, never the other way round.</summary>
+    private static readonly object Opening = new();
+    private static readonly System.Threading.Timer Idle = new(_ => CloseIfIdle());
+    private static GpuDevice? _open;
+    private static bool? _available;
+    private int _holders;
+
+    /// <summary>The device, opened if it is not. Null when there is no Direct3D 11 at all, not even the software one.</summary>
+    public static GpuDevice? Shared
+    {
+        get
+        {
+            lock (Opening)
+            {
+                // Lost, as when the laptop changed its graphics mode: whoever still holds it closes it, and a new one takes over.
+                if (_open is { } lost && lost.Device.DeviceRemovedReason.Failure)
+                {
+                    Logger.Info("The graphics card changed or restarted; opening it again for transitions.");
+                    _open = null;
+                    if (lost._holders == 0) lost.Close();
+                }
+                if (_open == null && _available != false) { _open = Create(); _available = _open != null; }
+                Idle.Change(Quiet, Timeout.InfiniteTimeSpan);
+                return _open;
+            }
+        }
+    }
+
+    /// <summary>Whether there is a device to draw with. Once known, asking does not open it.</summary>
+    public static bool Available { get { lock (Opening) return _available ?? Shared != null; } }
+
+    internal static bool IsOpen { get { lock (Opening) return _open != null; } }
+
+    /// <summary>Keeps the device open until <see cref="LetGo"/>.</summary>
+    public void Hold()
+    {
+        lock (Opening)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            _holders++;
+        }
+    }
+
+    public void LetGo()
+    {
+        lock (Opening)
+        {
+            if (--_holders > 0) return;
+            if (_open != this) Close(); // Lost, and replaced meanwhile.
+            else Idle.Change(Quiet, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    /// <summary>Closes the device when nothing holds it. False when something does.</summary>
+    internal static bool CloseIfIdle()
+    {
+        lock (Opening)
+        {
+            if (_open is not { } gpu) return true;
+            if (gpu._holders > 0) return false; // Letting go asks again.
+            _open = null;
+            gpu.Close();
+            return true;
+        }
+    }
+
+    private bool _closed;
+
+    private void Close()
+    {
+        if (_closed) return;
+        _closed = true;
+        foreach (var shader in _pixel.Values) shader.Dispose();
+        foreach (var shader in _vertex.Values) shader.Dispose();
+        _pixel.Clear(); _vertex.Clear();
+        Sampler.Dispose(); Raster.Dispose(); Mixing.Dispose(); Constants.Dispose();
+        // What the context still points at would keep the device open.
+        Context.ClearState(); Context.Flush();
+        Context.Dispose(); Device.Dispose();
+    }
 
     public ID3D11Device Device { get; }
     public ID3D11DeviceContext Context { get; }
@@ -67,7 +148,8 @@ internal sealed class GpuDevice
     }
 
     /// <summary>
-    /// Gets the shaders of these styles ready on a quiet thread, so that none of them waits on compiling when it first plays.
+    /// Compiles the shaders of these styles on a quiet thread, so that none of them waits on that when it first plays.
+    /// It only fills the folder of compiled shaders, which does not take the graphics card.
     /// </summary>
     public static void Warm(IEnumerable<WallpaperTransitionStyle> styles)
     {
@@ -75,10 +157,10 @@ internal sealed class GpuDevice
         // Belie picks among all of them for these.
         if (wanted.Any(style => style is WallpaperTransitionStyle.Random or WallpaperTransitionStyle.Automatic)) wanted = GpuStyles.All.ToArray();
         wanted = wanted.Where(GpuStyles.Uses).ToArray();
-        if (wanted.Length == 0) return;
+        if (wanted.Length == 0 || Environment.GetEnvironmentVariable("BELIE_NO_GPU") == "1") return;
         new Thread(() =>
         {
-            try { if (Shared is { } gpu) foreach (var style in wanted) gpu.Prepare(style); }
+            try { foreach (var (file, entry, profile) in wanted.SelectMany(Needs).Distinct()) Compile(file, entry, profile); }
             catch (Exception ex) { Logger.Warn("The transition shaders could not be made ready: " + ex.Message); }
         }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "Transition shaders" }.Start();
     }
@@ -87,27 +169,43 @@ internal sealed class GpuDevice
     public void Prepare(WallpaperTransitionStyle style)
     {
         if (!GpuStyles.Uses(style)) return;
-        var family = GpuStyles.Of(style);
-        lock (Gate)
+        Hold();
+        try
         {
-            Vertex("Common.hlsl", "Full");
-            Pixel("Common.hlsl", "KeepOld"); Pixel("Common.hlsl", "KeepNew"); Pixel("Common.hlsl", "Show");
-            Pixel(GpuStyles.Source(family), GpuStyles.Shader(style));
-            if (family == GpuStyles.Family.Sand) { Vertex("Sand.hlsl", "Grains"); Pixel("Sand.hlsl", "GrainColor"); }
+            lock (Gate)
+                foreach (var (file, entry, profile) in Needs(style))
+                    if (profile == VertexProfile) Vertex(file, entry); else Pixel(file, entry);
         }
+        finally { LetGo(); }
+    }
+
+    private const string PixelProfile = "ps_5_0", VertexProfile = "vs_5_0";
+
+    /// <summary>The shaders a style is drawn with.</summary>
+    private static IEnumerable<(string File, string Entry, string Profile)> Needs(WallpaperTransitionStyle style)
+    {
+        var family = GpuStyles.Of(style);
+        yield return ("Common.hlsl", "Full", VertexProfile);
+        yield return ("Common.hlsl", "KeepOld", PixelProfile);
+        yield return ("Common.hlsl", "KeepNew", PixelProfile);
+        yield return ("Common.hlsl", "Show", PixelProfile);
+        yield return (GpuStyles.Source(family), GpuStyles.Shader(style), PixelProfile);
+        if (family != GpuStyles.Family.Sand) yield break;
+        yield return ("Sand.hlsl", "Grains", VertexProfile);
+        yield return ("Sand.hlsl", "GrainColor", PixelProfile);
     }
 
     internal ID3D11PixelShader Pixel(string file, string entry)
     {
         var key = file + ":" + entry;
-        if (!_pixel.TryGetValue(key, out var shader)) _pixel[key] = shader = Device.CreatePixelShader(Compile(file, entry, "ps_5_0"));
+        if (!_pixel.TryGetValue(key, out var shader)) _pixel[key] = shader = Device.CreatePixelShader(Compile(file, entry, PixelProfile));
         return shader;
     }
 
     internal ID3D11VertexShader Vertex(string file, string entry)
     {
         var key = file + ":" + entry;
-        if (!_vertex.TryGetValue(key, out var shader)) _vertex[key] = shader = Device.CreateVertexShader(Compile(file, entry, "vs_5_0"));
+        if (!_vertex.TryGetValue(key, out var shader)) _vertex[key] = shader = Device.CreateVertexShader(Compile(file, entry, VertexProfile));
         return shader;
     }
 
@@ -116,6 +214,14 @@ internal sealed class GpuDevice
     /// of a second and would hold up the transition that first needs it.
     /// </summary>
     private static byte[] Compile(string file, string entry, string profile)
+    {
+        // One at a time, so that a shader wanted now and also being made ready ahead is compiled and written once.
+        lock (Compiling) return CompileOrRead(file, entry, profile);
+    }
+
+    private static readonly object Compiling = new();
+
+    private static byte[] CompileOrRead(string file, string entry, string profile)
     {
         var source = Read("Common.hlsl") + (file == "Common.hlsl" ? "" : "\n" + Read(file));
         var name = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{entry}|{profile}|{source}")))[..32];
