@@ -114,7 +114,13 @@ internal sealed class TransitionsPage : SettingsPage<AppSettings>
     }
 
     protected override AppSettings Load() => _settings;
-    protected override void Store(AppSettings settings) => _store.Save(settings);
+    protected override void Store(AppSettings settings)
+    {
+        _store.Save(settings);
+        var wasOn = SubjectModel.IsOn;
+        SubjectModel.IsOn = settings.SubjectModelOn;
+        if (!wasOn && settings.SubjectModelOn) SubjectModel.Warm(_wallpapers());
+    }
 
     protected override void Build(AppSettings settings)
     {
@@ -214,6 +220,8 @@ internal sealed class TransitionsPage : SettingsPage<AppSettings>
     {
         Heading("Finding the subject");
         Hint("Automatic, Ink and tilt and Blueprint start from the wallpaper's subject. Without the model they guess it, or work without one.");
+        var use = Switch("Cut out new wallpapers with BiRefNet", "SubjectModelOn", _settings.SubjectModelOn, (to, value) => to.SubjectModelOn = value);
+        var useRow = (FrameworkElement)use.Parent;
         var state = Hint("");
         var bar = new System.Windows.Controls.ProgressBar { Height = 4, Maximum = 1, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8), MaxWidth = 420, HorizontalAlignment = System.Windows.HorizontalAlignment.Left };
         Add(bar);
@@ -222,8 +230,10 @@ internal sealed class TransitionsPage : SettingsPage<AppSettings>
         void Show()
         {
             var pending = SubjectModel.Pending;
+            useRow.Visibility = SubjectModel.IsInstalled ? Visibility.Visible : Visibility.Collapsed;
             state.Text = _downloading != null ? "Downloading the model…"
-                : SubjectModel.IsInstalled ? "BiRefNet is installed. Each wallpaper is cut out once, in the background, the first time it is coming up; until then it gets the simple outline or colonies." + (pending > 0 ? $" {pending} waiting." : "")
+                : SubjectModel.IsInstalled && !SubjectModel.IsOn ? "BiRefNet is off: new wallpapers are not cut out, so it never wakes the graphics card. Wallpapers cut out already keep their outline. Turn it on to cut out the rest."
+                : SubjectModel.IsInstalled ?"BiRefNet is installed. Each wallpaper is cut out once, in the background, the first time it is coming up; until then it gets the simple outline or colonies." + (pending > 0 ? $" {pending} waiting." : "")
                 : $"Automatic only finds subjects on plain backgrounds. BiRefNet, a model that runs on this computer, finds them in busy pictures too. It is a {SubjectModel.ModelBytes / 1_000_000} MB download from rembg's releases on GitHub; nothing is sent anywhere.";
             get!.Visibility = SubjectModel.IsInstalled ? Visibility.Collapsed : Visibility.Visible;
             get.Content = _downloading != null ? "Cancel" : "Download BiRefNet";
