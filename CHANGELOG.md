@@ -1,6 +1,6 @@
 # Belie patch notes
 
-## [Unreleased] - Transitions drawn by the graphics card
+## [5.3.0] - 2026-12-23 - Transitions drawn by the graphics card
 
 ### Added
 
