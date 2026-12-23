@@ -1,5 +1,15 @@
 # Belie patch notes
 
+## [5.3.1] - 2026-12-23 - Headphones connect while music plays
+
+### Fixed
+
+- **Headphones connect from the Bluetooth panel while the visualizer shows.** Connecting or disconnecting them could fail whenever another part of Belie, such as the music visualizer, was using the sound devices.
+- **Belie stops asking for your location over and over.** When Windows could not tell where you are, the weather asked again every few seconds. It now waits two minutes between tries and keeps the last place it found; opening the weather settings still checks at once.
+- **No stray asterisks in What's new.** Words meant to stand out are now in italics.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.3.0] - 2026-12-23 - Transitions drawn by the graphics card
 
 ### Added

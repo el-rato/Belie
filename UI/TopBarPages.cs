@@ -239,6 +239,7 @@ internal sealed partial class TopBarPage : BarSettingsPage
             if (choice == WeatherFrom.Off) { weatherNow.Text = "No weather is looked up."; return; }
             if (choice == WeatherFrom.Place && place.Text.Trim().Length == 0) { weatherNow.Text = "Type a place."; return; }
             if (choice == WeatherFrom.Here && WeatherLocation.Allowed != true) WeatherLocation.Allowed = true;
+            if (choice == WeatherFrom.Here) WeatherLocation.RetryNow();
             var ticket = ++checking;
             weatherNow.Text = "Looking up the weather…";
             var report = await WeatherSource.GetAsync(choice == WeatherFrom.Place ? place.Text : "", fahrenheit.IsChecked == true);

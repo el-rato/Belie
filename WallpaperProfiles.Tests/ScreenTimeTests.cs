@@ -238,6 +238,20 @@ public sealed class ScreenTimeTests
         Assert.Equal(matches, BluetoothAudio.Matches(endpoint, device));
 
     [Fact]
+    public void TheBluetoothRequestAndTheVisualizerCanBothHoldTheSoundDevices()
+    {
+        using (var visualizer = new NAudio.CoreAudioApi.MMDeviceEnumerator())
+        {
+            var request = BluetoothAudio.OpenEnumerator();
+            System.Runtime.InteropServices.Marshal.ReleaseComObject(request);
+            GC.KeepAlive(visualizer);
+        }
+        var first = BluetoothAudio.OpenEnumerator();
+        using (new NAudio.CoreAudioApi.MMDeviceEnumerator()) { }
+        System.Runtime.InteropServices.Marshal.ReleaseComObject(first);
+    }
+
+    [Fact]
     public void OnlyBluetoothFiltersAreAskedToConnect()
     {
         Assert.True(BluetoothAudio.IsBluetooth(@"{2}.\\?\bthhfenum#{0000111e-0000-1000-8000-00805f9b34fb}_vid&0002054c#8&1#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\ehfaudio"));

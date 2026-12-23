@@ -33,6 +33,29 @@ public sealed class AppUpdaterTests
         Assert.Null(ReleaseNotesWindow.VersionNotes("3.4.0.*"));
     }
 
+    [Fact]
+    public void PatchNotes_ShowEmphasisWithoutItsAsterisks()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var runs = Assert.IsType<System.Windows.Controls.TextBlock>(Assert.Single(
+                    ReleaseNotesWindow.RenderMarkdown("- **Several at once.** Turn on *Pick several* for *.png files, 2 * 3.").Children))
+                    .Inlines.Cast<System.Windows.Documents.Run>().ToList();
+                Assert.Equal("•  Several at once. Turn on Pick several for *.png files, 2 * 3.", string.Concat(runs.Select(run => run.Text)));
+                Assert.Equal("Several at once.", Assert.Single(runs, run => run.FontWeight == System.Windows.FontWeights.SemiBold).Text);
+                Assert.Equal("Pick several", Assert.Single(runs, run => run.FontStyle == System.Windows.FontStyles.Italic).Text);
+                var notes = ReleaseNotesWindow.RenderMarkdown(ReleaseNotesWindow.VersionNotes("5.3.0")!).Children.Cast<System.Windows.Controls.TextBlock>();
+                Assert.DoesNotContain(notes.SelectMany(text => text.Inlines.Cast<System.Windows.Documents.Run>()), run => run.Text.Contains('*'));
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
     private static UpdateInfo Release(int patch = 1) => new(new VelopackAsset
     {
         PackageId = "Belie",

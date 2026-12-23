@@ -65,6 +65,9 @@ internal sealed class ReleaseNotesWindow : Window
         UiAppearance.SetDialogContent(this, root, updateAvailable ? "Release notes" : "What's new");
     }
 
+    /// <summary>**Bold** and *italic*; a lone asterisk, as in *.png, stays as it is.</summary>
+    private static readonly Regex Emphasis = new(@"\*\*(?<bold>.+?)\*\*|(?<![\w*])\*(?<italic>[^\s*](?:[^*]*[^\s*])?)\*(?![\w*])");
+
     internal static StackPanel RenderMarkdown(string markdown)
     {
         var body = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
@@ -82,9 +85,16 @@ internal sealed class ReleaseNotesWindow : Window
                 FontWeight = heading || subheading ? FontWeights.SemiBold : FontWeights.Normal,
                 LineHeight = heading ? 29 : subheading ? 24 : 22,
                 Margin = new Thickness(bullet ? 8 : 0, heading ? 22 : subheading ? 16 : 0, 0, heading || subheading ? 10 : 9) };
-            var parts = line.Split("**", StringSplitOptions.None);
-            for (var i = 0; i < parts.Length; i++)
-                text.Inlines.Add(new Run(parts[i]) { FontWeight = i % 2 == 1 ? FontWeights.SemiBold : text.FontWeight });
+            var at = 0;
+            foreach (Match match in Emphasis.Matches(line))
+            {
+                if (match.Index > at) text.Inlines.Add(new Run(line[at..match.Index]) { FontWeight = text.FontWeight });
+                var bold = match.Groups["bold"];
+                text.Inlines.Add(bold.Success ? new Run(bold.Value) { FontWeight = FontWeights.SemiBold }
+                    : new Run(match.Groups["italic"].Value) { FontWeight = text.FontWeight, FontStyle = FontStyles.Italic });
+                at = match.Index + match.Length;
+            }
+            if (at < line.Length) text.Inlines.Add(new Run(line[at..]) { FontWeight = text.FontWeight });
             body.Children.Add(text);
         }
         return body;
