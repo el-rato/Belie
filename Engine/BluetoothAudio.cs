@@ -27,7 +27,7 @@ internal static class BluetoothAudio
         var filters = Filters().Where(filter => Matches(filter.Name, device)).Select(filter => filter.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (filters.Count == 0) return false;
         var asked = false;
-        var enumerator = (IDeviceEnumerator)new DeviceEnumeratorClass();
+        var enumerator = (IDeviceEnumerator)OpenEnumerator();
         try
         {
             foreach (var id in filters)
@@ -84,8 +84,22 @@ internal static class BluetoothAudio
     [StructLayout(LayoutKind.Sequential)]
     private struct KsProperty { public Guid Set; public int Id; public int Flags; }
 
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-    private class DeviceEnumeratorClass { }
+    /// <summary>
+    /// Windows' device enumerator in a wrapper of its own. Windows hands out one shared enumerator per process and .NET one
+    /// wrapper per object, typed by whoever asked first, so a plain "new" fails while NAudio (the visualizer, say) holds it,
+    /// and would make NAudio's fail in turn.
+    /// </summary>
+    internal static object OpenEnumerator()
+    {
+        var type = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
+        var wanted = typeof(IDeviceEnumerator).GUID;
+        Marshal.ThrowExceptionForHR(CoCreateInstance(ref type, IntPtr.Zero, AllContexts, ref wanted, out var pointer));
+        try { return Marshal.GetUniqueObjectForIUnknown(pointer); }
+        finally { Marshal.Release(pointer); }
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int CoCreateInstance(ref Guid type, IntPtr outer, int context, ref Guid wanted, out IntPtr result);
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IDeviceEnumerator

@@ -24,10 +24,10 @@ internal sealed record Spot(double Latitude, double Longitude, string Name)
 internal static class WeatherLocation
 {
     private sealed record Answer(bool Allowed);
-    private static readonly TimeSpan KeepFor = TimeSpan.FromHours(1);
+    private static readonly TimeSpan KeepFor = TimeSpan.FromHours(1), RetryAfter = TimeSpan.FromMinutes(2);
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static Spot? _here;
-    private static DateTime _found;
+    private static DateTime _found, _failed;
     private static bool _asking;
 
     /// <summary>Why the last attempt found no position, in words for the settings page; empty when it worked.</summary>
@@ -54,9 +54,14 @@ internal static class WeatherLocation
                 File.Move(temporary, FilePath, true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Warn("The location choice could not be saved: " + ex.Message); }
-            _here = null;
+            Forget();
         }
     }
+
+    /// <summary>Lets the next look-up ask Windows again at once, for when someone is waiting for the answer.</summary>
+    public static void RetryNow() => _failed = default;
+
+    internal static void Forget() { _here = null; _failed = default; }
 
     /// <summary>Asks once whether weather may use your location. Call it on the UI thread, when weather is about to be shown without a place.</summary>
     public static void AskOnce(Window? owner = null)
@@ -111,32 +116,50 @@ internal static class WeatherLocation
     public static async Task<Spot?> HereAsync()
     {
         if (Allowed != true) { Problem = "Belie was not allowed to use your location."; return null; }
+        return await LookUpAsync(FindAsync, DateTime.UtcNow).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Keeps a position for an hour, and after a failure leaves Windows alone for a while: the bar and the widgets ask every
+    /// few seconds.
+    /// </summary>
+    internal static async Task<Spot?> LookUpAsync(Func<Task<Spot?>> find, DateTime now)
+    {
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_here != null && DateTime.UtcNow - _found < KeepFor) return _here;
-            if (await Geolocator.RequestAccessAsync() != GeolocationAccessStatus.Allowed)
-            {
-                Problem = "Windows location is off for apps. Turn on Location, and Let desktop apps access your location, in Windows Settings > Privacy & security > Location.";
-                Logger.Warn(Problem);
-                return _here;
-            }
-            var position = await new Geolocator { DesiredAccuracy = PositionAccuracy.Default }
-                .GetGeopositionAsync(TimeSpan.FromMinutes(30), TimeSpan.FromSeconds(15));
-            var point = position.Coordinate.Point.Position;
-            var city = position.CivicAddress?.City;
-            _here = new Spot(Math.Round(point.Latitude, 2), Math.Round(point.Longitude, 2), string.IsNullOrWhiteSpace(city) ? "" : city);
-            _found = DateTime.UtcNow;
+            if (_here != null && now - _found < KeepFor || now - _failed < RetryAfter) return _here;
+            if (await find().ConfigureAwait(false) is not { } spot) { _failed = now; return _here; }
+            _here = spot;
+            _found = now;
+            _failed = default;
             Problem = "";
             Logger.Info("Found your location for the weather.");
             return _here;
         }
         catch (Exception ex)
         {
+            _failed = now;
             Problem = "Windows could not tell where you are right now.";
             Logger.Warn("Your location could not be found: " + ex.Message);
             return _here;
         }
         finally { Gate.Release(); }
+    }
+
+    /// <summary>Asks Windows for the position. Null, with the reason in <see cref="Problem"/>, when location is off.</summary>
+    private static async Task<Spot?> FindAsync()
+    {
+        if (await Geolocator.RequestAccessAsync() != GeolocationAccessStatus.Allowed)
+        {
+            Problem = "Windows location is off for apps. Turn on Location, and Let desktop apps access your location, in Windows Settings > Privacy & security > Location.";
+            Logger.Warn(Problem);
+            return null;
+        }
+        var position = await new Geolocator { DesiredAccuracy = PositionAccuracy.Default }
+            .GetGeopositionAsync(TimeSpan.FromMinutes(30), TimeSpan.FromSeconds(15));
+        var point = position.Coordinate.Point.Position;
+        var city = position.CivicAddress?.City;
+        return new Spot(Math.Round(point.Latitude, 2), Math.Round(point.Longitude, 2), string.IsNullOrWhiteSpace(city) ? "" : city);
     }
 }
