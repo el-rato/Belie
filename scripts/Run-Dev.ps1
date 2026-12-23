@@ -10,6 +10,7 @@
 
     Only one Belie can own the desktop at a time, so the installed Belie is closed politely
     first and started again (minimized) once you quit the dev build from its tray icon.
+    A top bar or widgets left behind by any other copy of Belie are closed too.
 
     The desktop wallpaper itself is shared by Windows: the dev build may change it while it
     runs, and your installed Belie puts its own back when it restarts.
@@ -64,6 +65,44 @@ function Stop-Host([string]$prefix, [string]$file) {
     }
 }
 
+# Top bars and widgets left on the desktop by a Belie that is no longer running, whichever folder it ran
+# from (an old build, say). They would show next to the dev build's own. The dev build's folder is left out:
+# it picks its own host up again.
+function Get-LeftoverHosts {
+    $all = @(Get-CimInstance Win32_Process -Filter "Name='Belie.exe'" | Where-Object { $_.ExecutablePath -and $_.CommandLine })
+    $isHost = { $_.CommandLine -match '\s--(widget|topbar)-host(\s|$)' }
+    $isHelper = { $_.CommandLine -match '\s--(widget-host|topbar-host|workspace-guard|live-host)(\s|$)' }
+    $running = @($all | Where-Object { -not (& $isHelper) } | ForEach-Object ExecutablePath)
+    $all | Where-Object {
+        (& $isHost) -and $_.ExecutablePath -notin $running -and
+        -not $_.ExecutablePath.StartsWith("$app\", [StringComparison]::OrdinalIgnoreCase)
+    }
+}
+
+function Stop-LeftoverHosts {
+    $hosts = @(Get-LeftoverHosts)
+    foreach ($leftover in $hosts) {
+        Write-Host "Closing widgets left behind by $($leftover.ExecutablePath) ..."
+        # One process serves both files, which sit side by side; it is told only one of them, or neither.
+        $canvas = Join-Path $realData 'desktop-canvas.json'
+        $bar = $null
+        if ($leftover.CommandLine -match '\s--canvas-file\s+(?:"([^"]+)"|(\S+))') { $canvas = "$($Matches[1])$($Matches[2])" }
+        if ($leftover.CommandLine -match '\s--topbar-host\s+(?:"([^"]+)"|(\S+))') {
+            $bar = "$($Matches[1])$($Matches[2])"
+            if ($leftover.CommandLine -notmatch '\s--canvas-file\s') { $canvas = Join-Path (Split-Path $bar) 'desktop-canvas.json' }
+        }
+        if (-not $bar) { $bar = Join-Path (Split-Path $canvas) 'topbar.json' }
+        Stop-Host 'TopBar' $bar
+        Stop-Host 'Canvas' $canvas
+    }
+    foreach ($leftover in $hosts) {
+        $process = Get-Process -Id $leftover.ProcessId -ErrorAction SilentlyContinue
+        if ($process -and -not $process.WaitForExit(10000)) {
+            throw "Widgets left behind by $($leftover.ExecutablePath) (process $($leftover.ProcessId)) did not close, so the dev build was not started."
+        }
+    }
+}
+
 if ($Remove) {
     if (Get-BelieProcesses $app) { throw 'The dev build is still running. Quit it from its tray icon first.' }
     if (Test-Path $root) { Remove-Item $root -Recurse -Force }
@@ -108,6 +147,7 @@ try {
             throw 'Your installed Belie did not close completely, so the dev build was not started.'
         }
     }
+    Stop-LeftoverHosts
 
     # 4. Run the dev build and wait until you quit it.
     Write-Host 'Starting the dev build. Quit it from its tray icon (Exit) when you are done.'
