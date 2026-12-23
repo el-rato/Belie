@@ -39,6 +39,8 @@
 
 - **Fewer, more distinct choices.** The Shrink, Wave and Dissolve transitions and the Slanted switcher are gone, as they did much the same as Grow, Wipe, Pixel colonies and Slices. If you used one, Belie switches you to that one, and Fan is now the switcher you start with.
 
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.2.7] - 2026-12-15 - Room for your laptop's graphics switch
 
 ### Fixed
