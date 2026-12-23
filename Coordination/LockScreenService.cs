@@ -28,12 +28,20 @@ internal sealed class LockScreenService : IDisposable
     private string _weatherFor = "";
     private string _weatherLine = "";
     private DateTime _weatherAt;
+    // A lock screen kept ready, so the keys show it at once (see LockScreenStandby). Started a while after it is
+    // needed, at low priority, so it never slows the app's own start or the return to the desktop.
+    private static readonly TimeSpan StandbyAfterStart = TimeSpan.FromSeconds(20), StandbyAfterUse = TimeSpan.FromSeconds(5);
+    private readonly DispatcherTimer _standbySoon = new() { Interval = StandbyAfterStart };
+    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private System.Diagnostics.Process? _standby;
+    private int _standbyFailures;
 
     public LockScreenService(LockScreenStore store, Func<string> wallpaper)
     {
         _store = store; _wallpaper = wallpaper;
         _soon.Tick += (_, _) => { _soon.Stop(); _ = UpdateAsync(); };
         _weather.Tick += (_, _) => { _weatherAt = default; _ = UpdateAsync(); };
+        _standbySoon.Tick += (_, _) => { _standbySoon.Stop(); StartStandby(); };
     }
 
     /// <summary>Why the keys do not work, or empty.</summary>
@@ -53,6 +61,8 @@ internal sealed class LockScreenService : IDisposable
         }
         catch (Exception ex) { Logger.Error("Setting up the lock screen failed.", ex); }
         ApplyKeys(settings);
+        if (WantsStandby(settings)) { if (_standby == null) StartStandbySoon(StandbyAfterStart); }
+        else StopStandby();
         if (settings.Enabled) _weather.Start(); else _weather.Stop();
         // Settings are saved while sliders move; the picture and the weather wait until they settle.
         WallpaperChanged();
@@ -85,9 +95,11 @@ internal sealed class LockScreenService : IDisposable
     public async void ShowNow()
     {
         var settings = _store.Load();
+        LockTiming.Mark("settings");
         if (!settings.Enabled) { Preview(); return; }
         await CatchUpAsync();
-        try { await LockScreenSystem.StartScreenSaver(); }
+        LockTiming.Mark("caught up");
+        try { await LockScreenSystem.StartScreenSaver(); LockTiming.Done("started"); }
         catch (Exception ex) { Logger.Error("Starting the lock screen failed.", ex); }
     }
 
@@ -123,6 +135,51 @@ internal sealed class LockScreenService : IDisposable
         catch (Exception ex) { Logger.Warn("The lock screen could not catch up with the wallpaper: " + ex.Message); }
     }
 
+    /// <summary>
+    /// Only with "Keys only": with an idle time, Windows starts the lock screen as its screensaver, and the keys ask
+    /// Windows for it too, so a waiting one would never be used.
+    /// </summary>
+    private static bool WantsStandby(LockScreenSettings settings) => settings.Enabled && settings.IdleMinutes <= 0;
+
+    private void StartStandbySoon(TimeSpan after) { _standbySoon.Stop(); _standbySoon.Interval = after; _standbySoon.Start(); }
+
+    private void StartStandby()
+    {
+        if (_standby != null || _standbyFailures >= 3 || !WantsStandby(_store.Load())) return;
+        try
+        {
+            var process = LockScreenStandby.Start();
+            if (process == null) return;
+            _standby = process;
+            process.EnableRaisingEvents = true;
+            process.Exited += (_, _) => _dispatcher.BeginInvoke(() =>
+            {
+                if (_standby != process) return;
+                _standby = null;
+                // Shown and put away, it ends well, and the next one gets ready. One that fails is not started forever.
+                var failed = process.ExitCode != 0;
+                process.Dispose();
+                if (failed && ++_standbyFailures >= 3) Logger.Warn("The waiting lock screen keeps failing; the keys start it the slow way.");
+                else if (!failed) _standbyFailures = 0;
+                // Soon after: locking again shortly after coming back should be just as quick.
+                if (!App.IsExiting) StartStandbySoon(StandbyAfterUse);
+            });
+            if (process.HasExited) { _standby = null; process.Dispose(); }
+        }
+        catch (Exception ex) { _standbyFailures++; Logger.Warn("Starting the waiting lock screen failed: " + ex.Message); }
+    }
+
+    /// <summary>Ends the waiting lock screen, unless it is showing: a lock screen in use is never taken away.</summary>
+    private void StopStandby()
+    {
+        _standbySoon.Stop();
+        if (_standby is not { } process) return;
+        _standby = null;
+        try { if (!process.HasExited && !LockScreenStandby.LockScreenUp()) process.Kill(); }
+        catch (Exception ex) { Logger.Warn("Ending the waiting lock screen failed: " + ex.Message); }
+        process.Dispose();
+    }
+
     private void ApplyKeys(LockScreenSettings settings)
     {
         var wanted = settings.Enabled ? settings.Keys.Trim() : "";
@@ -132,7 +189,7 @@ internal sealed class LockScreenService : IDisposable
         if (wanted.Length == 0) return;
         if (!ProfileShortcutManager.TryParse(wanted, out var gesture, out var error)) { KeysProblem = $"{wanted}: {error}"; return; }
         _hotkeys = new NativeProfileHotkeys();
-        _hotkeys.Pressed += _ => { Logger.Info("Lock screen keys pressed."); ShowNow(); };
+        _hotkeys.Pressed += _ => { LockTiming.Start("keys"); Logger.Info("Lock screen keys pressed."); ShowNow(); };
         if (!_hotkeys.Register(HotkeyId, gesture!)) KeysProblem = $"{wanted} is used by something else.";
         if (KeysProblem.Length > 0) Logger.Warn("Lock screen keys: " + KeysProblem);
     }
@@ -224,5 +281,6 @@ internal sealed class LockScreenService : IDisposable
     {
         _soon.Stop(); _weather.Stop();
         _hotkeys?.Dispose(); _hotkeys = null;
+        StopStandby();
     }
 }

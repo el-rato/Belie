@@ -1,6 +1,8 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using WallpaperProfiles.Engine.Gpu;
+using WallpaperProfiles.Infrastructure;
 using WallpaperProfiles.Models;
 
 namespace WallpaperProfiles.Engine;
@@ -19,6 +21,9 @@ internal sealed unsafe class TransitionPainter : IDisposable
     private int[]? _before;
     private TransitionField? _field;
     private Color _glow, _line;
+    private WallpaperTransitionStyle _style;
+    private GpuScene? _scene;
+    private GpuCanvas? _canvas;
     private int _cell = 1, _lit, _done;
     private float _burn, _dim, _dimmed;
     private readonly List<int> _drawn = new();
@@ -30,11 +35,11 @@ internal sealed unsafe class TransitionPainter : IDisposable
         _shown = new Bitmap(width, height, width * 4, PixelFormat.Format32bppRgb, pixels);
     }
 
-    /// <param name="field">Null fades the whole picture.</param>
+    /// <param name="field">Null changes the whole picture at once: a fade, unless the style says otherwise.</param>
     public void Begin(Bitmap next, TransitionField? field, Color glow, Color line, TransitionOptions options)
     {
         Detach();
-        (_picture, _field, _glow, _line, _cell) = (next, field, glow, line, options.Cell);
+        (_picture, _field, _glow, _line, _cell, _style) = (next, field, glow, line, options.Cell, options.Style);
         _burn = options.Glow ? (float)options.GlowLength : 0;
         _next = next.LockBits(new Rectangle(0, 0, _width, _height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
         _lit = _done = 0;
@@ -48,10 +53,32 @@ internal sealed unsafe class TransitionPainter : IDisposable
             _before = new int[_width * _height];
             System.Runtime.InteropServices.Marshal.Copy((IntPtr)_pixels, _before, 0, _before.Length);
         }
+        if (GpuStyles.Uses(_style))
+        {
+            try
+            {
+                var gpu = GpuDevice.Shared ?? throw new InvalidOperationException("There is no Direct3D 11.");
+                _scene = new GpuScene(gpu, _style, _width, _height, (IntPtr)_pixels, _width * 4, _next.Scan0, _next.Stride, glow, line, Random.Shared.NextSingle(), field);
+                _canvas = new GpuCanvas(gpu, _width, _height);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("The transition falls back to a fade: " + ex.Message);
+                DisposeGpu();
+                _style = WallpaperTransitionStyle.Fade;
+            }
+        }
+    }
+
+    private void DisposeGpu()
+    {
+        _scene?.Dispose(); _canvas?.Dispose();
+        _scene = null; _canvas = null;
     }
 
     public void Detach()
     {
+        DisposeGpu();
         if (_next != null) _picture?.UnlockBits(_next);
         _next = null; _picture = null; _field = null; _before = null;
     }
@@ -60,7 +87,17 @@ internal sealed unsafe class TransitionPainter : IDisposable
     public Rectangle Draw(float progress)
     {
         if (_next == null) return Rectangle.Empty;
-        if (_field == null) return Fade(progress);
+        if (_scene != null)
+        {
+            _canvas!.Draw(_scene, progress, (IntPtr)_pixels);
+            return new Rectangle(0, 0, _width, _height);
+        }
+        if (_field == null) return _style switch
+        {
+            WallpaperTransitionStyle.Pixelate => Pixelate(progress),
+            WallpaperTransitionStyle.FadeThrough => FadeThrough(progress),
+            _ => Fade(progress)
+        };
         var dirty = new Dirty();
         if (_dimmed < _dim) Dim(progress, ref dirty);
         if (_field.Lines.Count > 0) DrawLines(progress, ref dirty);
@@ -97,6 +134,67 @@ internal sealed unsafe class TransitionPainter : IDisposable
         });
         return new Rectangle(0, 0, _width, _height);
     }
+
+    /// <summary>Blocks that grow over the old picture, swap to the new one at the coarsest, and shrink away.</summary>
+    private Rectangle Pixelate(float progress)
+    {
+        var source = (byte*)_next!.Scan0;
+        var stride = _next.Stride;
+        var before = _before!;
+        // Coarsest in the middle, in steps so that it reads as pixels and not as blur.
+        var rise = 1 - Math.Abs(2 * progress - 1);
+        var block = progress >= 1 ? 1 : Math.Max(1, (int)Math.Round(Math.Floor(rise * 8) / 8 * Math.Max(_width, _height) / 14));
+        var swap = Math.Clamp((progress - .46f) / .08f, 0, 1);
+        var amount = (uint)Math.Round(256 * swap * swap * (3 - 2 * swap));
+        var rest = 256 - amount;
+        int columns = (_width + block - 1) / block, rows = (_height + block - 1) / block;
+        Parallel.For(0, rows, Share, row =>
+        {
+            int top = row * block, bottom = Math.Min(top + block, _height), middleY = Math.Min(_height - 1, top + block / 2);
+            var to = (uint*)(source + (long)middleY * stride);
+            for (var column = 0; column < columns; column++)
+            {
+                int left = column * block, right = Math.Min(left + block, _width), middleX = Math.Min(_width - 1, left + block / 2);
+                uint from = (uint)before[middleY * _width + middleX], into = to[middleX];
+                var color = Blend(from, into, rest, amount);
+                for (var y = top; y < bottom; y++)
+                {
+                    var target = (uint*)_pixels + (long)y * _width;
+                    for (var x = left; x < right; x++) target[x] = color;
+                }
+            }
+        });
+        return new Rectangle(0, 0, _width, _height);
+    }
+
+    /// <summary>Fades to the glow color, then from it to the new picture.</summary>
+    private Rectangle FadeThrough(float progress)
+    {
+        var first = progress < .5f;
+        var time = first ? progress * 2 : progress * 2 - 1;
+        var amount = progress >= 1 ? 256u : (uint)Math.Round(256 * time * time * (3 - 2 * time));
+        var rest = 256 - amount;
+        var color = (uint)(_glow.R << 16 | _glow.G << 8 | _glow.B);
+        var source = (byte*)_next!.Scan0;
+        var stride = _next.Stride;
+        var before = _before!;
+        Parallel.For(0, _height, Share, y =>
+        {
+            var to = (uint*)(source + (long)y * stride);
+            var target = (uint*)_pixels + (long)y * _width;
+            fixed (int* start = &before[y * _width])
+            {
+                var from = (uint*)start;
+                if (first) for (var x = 0; x < _width; x++) target[x] = Blend(from[x], color, rest, amount);
+                else for (var x = 0; x < _width; x++) target[x] = Blend(color, to[x], rest, amount);
+            }
+        });
+        return new Rectangle(0, 0, _width, _height);
+    }
+
+    /// <param name="rest">The share of <paramref name="from"/>, out of 256.</param>
+    private static uint Blend(uint from, uint to, uint rest, uint amount)
+        => ((from & 0xFF00FF) * rest + (to & 0xFF00FF) * amount) >> 8 & 0xFF00FF | ((from & 0xFF00) * rest + (to & 0xFF00) * amount) >> 8 & 0xFF00;
 
     /// <summary>Darkens the old picture. It is done before the first cell changes, so it only ever touches that.</summary>
     private void Dim(float progress, ref Dirty dirty)

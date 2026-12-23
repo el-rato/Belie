@@ -79,6 +79,9 @@ internal static class MemoryTrim
 
     private static void Collect() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 
+    /// <summary>Gives back now what <see cref="WhileLocked"/> gives back while locked.</summary>
+    public static void GiveBackNow() => GiveBack();
+
     /// <summary>Collects, then hands the pages this process is not using back to Windows.</summary>
     private static void GiveBack()
     {

@@ -51,6 +51,15 @@ internal sealed record BarColorHandoff(string Wallpaper, DateTime StartUtc, BarC
         catch (Exception ex) { Logger.Warn("The wallpaper transition's handoff could not be read: " + ex.Message); return null; }
     }
 
+    /// <summary>How long each slice of a <see cref="Wave"/> takes to change, as a share of the transition.</summary>
+    public const float WaveSoft = .22f;
+
+    /// <summary>
+    /// A wave across the bar, left to right, for a transition with no cells of its own: it sets off a little after the start and
+    /// is over well before the end, as the new picture settles.
+    /// </summary>
+    internal static float[] Wave() => Enumerable.Range(0, Slices).Select(slice => .08f + .55f * slice / (Slices - 1)).ToArray();
+
     /// <summary>When the cells along one edge change, slice by slice, as their average arrival.</summary>
     /// <param name="cell">The cell size in pixels.</param>
     internal static float[] Edge(TransitionField field, int cell, bool bottom)

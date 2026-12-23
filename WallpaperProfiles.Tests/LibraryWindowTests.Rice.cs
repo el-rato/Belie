@@ -154,6 +154,29 @@ public sealed partial class LibraryWindowTests
         Draw("island-notification.png");
         bar.Close();
 
+        // Screen time, keep awake and the keyboard layout, with screen time in each of its looks.
+        foreach (var style in Enum.GetValues<ScreenTimeStyle>())
+        {
+            var timed = new TopBarWindow("test") { IsPreview = true };
+            var plain = new TopBarSettings { AnimationsEnabled = false, ScreenTimeStyle = style, ScreenTimeLimit = style == ScreenTimeStyle.Ring ? 0 : 120, Colors = TopBarColors.Custom,
+                Right = new() { new BarModule(BarModuleKind.ScreenTime), new BarModule(BarModuleKind.KeepAwake), new BarModule(BarModuleKind.Keyboard), new BarModule(BarModuleKind.System), new BarModule(BarModuleKind.Focus), new BarModule(BarModuleKind.Volume), new BarModule(BarModuleKind.Battery), new BarModule(BarModuleKind.Clock) } };
+            timed.Apply(plain, new WallpaperColors(Color.FromRgb(20, 24, 22), Color.FromRgb(240, 250, 244), Color.FromRgb(112, 190, 126)));
+            timed.UpdateConnections(new ConnectionSnapshot("Home", 3, true, style != ScreenTimeStyle.Text, 1, true, "WH-1000XM4", DeviceKind.Headphones));
+            timed.UpdateSystem(new SystemSnapshot(12, 48, 62, false, 58, false, 61));
+            var log = new ScreenTimeLog();
+            log.Day(DateTime.Today).Hours[DateTime.Now.Hour] = 6300;
+            timed.UpdateScreenTime(log); timed.UpdateClock(new DateTime(2026, 11, 25, 21, 41, 0));
+            var shown = (FrameworkElement)timed.Content;
+            timed.Content = null;
+            scene.Children.Clear(); scene.Children.Add(shown);
+            Draw($"screentime-{style.ToString().ToLowerInvariant()}.png");
+            Assert.Contains(Within<TextBlock>(shown), text => text.Text == "1h 45m");
+            Assert.Equal(style != ScreenTimeStyle.Text, Within<BarGauge>(shown).Any());
+            // The icon wears the wallpaper's accent, even on a bar with colors of its own.
+            if (style != ScreenTimeStyle.Ring) Assert.Contains(Within<TextBlock>(shown), text => text.Text == "\uE916" && text.Foreground is SolidColorBrush { Color: var tint } && tint == Color.FromRgb(112, 190, 126));
+            timed.Close();
+        }
+
         // The same island can be a notch, joined to the screen's edge, with its look set without a stylesheet.
         var notched = BarRice.BuiltIn.Single(item => item.Name == "Notch").ApplyTo(new TopBarSettings { AnimationsEnabled = false });
         Assert.Equal(IslandShape.Notch, notched.IslandShape);
@@ -240,8 +263,8 @@ public sealed partial class LibraryWindowTests
         Assert.Equal(("echo mail", 30, "belie:wallpapers", "mymail"), (script.Command, script.Interval, script.OnRightClick, script.Name));
         Assert.Equal(new Dictionary<string, string> { ["color"] = "@accent", ["font-family"] = "Consolas" }, script.Style);
         Assert.Equal("notch", saved.CenterStyle["shape"]); Assert.Equal("bar { padding: 3px; }", saved.Css);
-        // Every kind of module can be edited.
-        foreach (var kind in Enum.GetValues<BarModuleKind>()) page.Edit(new BarModule(kind));
+        // Every kind of module can be edited; retired ones are dropped when settings load, so the editor never meets them.
+        foreach (var kind in Enum.GetValues<BarModuleKind>().Where(kind => !BarModule.Retired(kind))) page.Edit(new BarModule(kind));
         page.Reload();
 
         if (RiceExport is not { } export) return;
@@ -298,7 +321,7 @@ public sealed partial class LibraryWindowTests
         Layout();
         string? chosen = null;
         deck.Chosen += path => chosen = path;
-        var look = new AppSettings { SwitcherSpeed = 0 }; // Without motion, so that places are final.
+        var look = new AppSettings { SwitcherLayout = SwitcherLayout.Carousel, SwitcherSpeed = 0 }; // Without motion, so that places are final.
         deck.Apply(SwitcherLook.From(look), Brushes.Black);
         deck.Show(items, items[3]);
         Assert.Equal(items[3], deck.SelectedPath);
@@ -312,19 +335,53 @@ public sealed partial class LibraryWindowTests
         Assert.Equal(4, deck.Selected);
         Layout();
         PumpUntil(() => deck.Cards.Values.All(card => card.HasImage));
-        foreach (var layout in Enum.GetValues<SwitcherLayout>())
+        foreach (var layout in Enum.GetValues<SwitcherLayout>().Where(layout => Retired.Kept(layout) == layout))
         {
-            look.SwitcherLayout = layout; look.SwitcherRadius = layout == SwitcherLayout.Slanted ? 0 : 12; look.SwitcherSlant = layout is SwitcherLayout.Slanted or SwitcherLayout.Filmstrip ? 18 : 0;
-            look.SwitcherSpacing = layout == SwitcherLayout.Slanted ? 0 : 12;
+            look.SwitcherLayout = layout; look.SwitcherRadius = 12; look.SwitcherSlant = layout == SwitcherLayout.Filmstrip ? 18 : 0;
+            look.SwitcherSpacing = 12;
             deck.Apply(SwitcherLook.From(look), new SolidColorBrush(Color.FromArgb(220, 12, 13, 16)));
             deck.MoveRows(1); deck.MoveRows(-1);
+            // Rows of tiles end short, and the last one may hold a single card: up from it is the first column.
+            if (SwitcherLook.From(look).Tiled) { Assert.InRange(deck.Selected, 0, items.Length - 1); deck.Select(4); }
             Layout();
             PumpUntil(() => deck.Cards.Values.All(card => card.HasImage));
             Assert.Equal(4, deck.Selected);
+            if (layout == SwitcherLayout.Fan)
+            {
+                // Every wallpaper is a wedge, and the chosen one is wide; the outermost two reach round to the corners.
+                Assert.Equal(items.Length, deck.Fan!.Wedges.Count);
+                var chosenWedge = deck.Fan.Wedges.Single(wedge => wedge.Chosen);
+                Assert.Equal(4, chosenWedge.Index);
+                Assert.InRange(chosenWedge.Upper - chosenWedge.Lower, 30, 38);
+            }
+            if (layout == SwitcherLayout.Slices)
+            {
+                // The chosen slice opens to the screen's shape; the others are narrow, all of one height.
+                var chosenSlice = deck.Cards[4];
+                Assert.Equal(16 / 9d, chosenSlice.Width / chosenSlice.Height, 2);
+                Assert.All(deck.Cards.Where(card => card.Key != 4), card => Assert.True(card.Value.Width < chosenSlice.Width / 4));
+                Assert.All(deck.Cards.Values, card => Assert.Equal(chosenSlice.Height, card.Height, 3));
+            }
             if (RiceExport is { } export) Capture(scene, Path.Combine(export, $"switcher-{layout}.png"));
+            // A pick grows the chosen wallpaper from where it is drawn until it covers the screen, and it fades away.
+            var place = deck.ChosenPlace(scene);
+            Assert.NotNull(place);
+            Assert.Equal(layout == SwitcherLayout.Fan, place.Value.Wedge);
+            if (!place.Value.Wedge) Assert.True(new Rect(-1, -1, 1282, 722).Contains(place.Value.Box), $"{layout}: {place.Value.Box}");
+            var zoom = new SwitcherZoom(deck.Picture(deck.SelectedPath)!, place.Value);
+            scene.Children.Add(zoom);
+            foreach (var progress in new[] { .15, .4, .7 })
+            {
+                zoom.Progress = progress;
+                Layout();
+                if (RiceExport is { } zoomed) Capture(scene, Path.Combine(zoomed, $"zoom-{layout}-{progress * 100:0}.png"));
+            }
+            scene.Children.Remove(zoom);
         }
+        Assert.Equal((0d, 1d, 1d, 1d), (SwitcherZoom.Grown(0), SwitcherZoom.Grown(1), SwitcherZoom.Shown(0), SwitcherZoom.Shown(.5)));
+        Assert.Equal(0, SwitcherZoom.Shown(1));
         // Few wallpapers do not go around, but past the end is still the beginning.
-        look.SwitcherLayout = SwitcherLayout.Slanted;
+        look.SwitcherLayout = SwitcherLayout.Carousel;
         deck.Apply(SwitcherLook.From(look), Brushes.Black);
         deck.Show(items.Take(3).ToArray(), items[2]);
         Assert.Equal(3, deck.Cards.Count);
@@ -341,7 +398,7 @@ public sealed partial class LibraryWindowTests
         var first = new WallpaperProfile { Name = "First" }; var second = new WallpaperProfile { Name = "Second" };
         (Guid, string)? picked = null;
         var settings = new AppSettings { ChosenWallpapers = { [second.Id] = items[5] } };
-        var switcher = new WallpaperSwitcher(settings, new[] { first, second }, first, (id, path) => picked = (id, path), new System.Drawing.Rectangle(0, 0, 1920, 1080),
+        var switcher = new WallpaperSwitcher(settings, new[] { first, second }, first, (id, path, _) => picked = (id, path), new System.Drawing.Rectangle(0, 0, 1920, 1080),
             profile => profile == first ? items.Take(4).ToArray() : items.Skip(4).ToArray());
         switcher.ChangeProfile(1);
         PumpUntil(() => switcher.Deck.Items.Count == 5);
@@ -353,7 +410,8 @@ public sealed partial class LibraryWindowTests
         var opened = 0; var problem = "";
         var store = new SettingsStore(Path.Combine(dir, "switcher-settings.json"));
         var page = new SwitcherPage(store, settings, () => (items, items[0]), () => opened++, () => problem);
-        ById<ComboBox>(page, "SwitcherLayout").SelectedIndex = 1;
+        var layouts = ById<ComboBox>(page, "SwitcherLayout");
+        layouts.SelectedItem = layouts.Items.Cast<object>().Single(item => item.ToString() == "Carousel");
         Assert.True(page.SaveNow());
         Assert.Equal(SwitcherLayout.Carousel, store.Load().SwitcherLayout);
         Assert.Equal(items[5], store.Load().ChosenWallpapers[second.Id]);

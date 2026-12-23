@@ -1,5 +1,46 @@
 # Belie patch notes
 
+## [5.3.0] - 2026-12-23 - Transitions drawn by the graphics card
+
+### Added
+
+- **Four new square and whole-picture transitions:** Ink splash, Color match, Fade through color and Pixelate.
+- **Nineteen transitions drawn by the graphics card,** in three new groups on **Settings → Transitions**: Warp (Crosswarp, Morph, Zoom blur and more), Break up (Glitch, Flying shards, Mosaic tumble and more) and Studio, five short 3D scenes such as Paper heart and Spinning slats, which take about 3 seconds. Without a usable graphics card these fade instead, and **Surprise me** leaves them out. Many follow liixini's skwd-paper; see THIRD-PARTY-NOTICES.md.
+- **The wallpaper switcher as skwd-wall shows it.** **Fan** turns the whole screen into wedges of your wallpapers around a dial on the right, the chosen one wide; **Slices** puts them side by side as narrow slices, and the chosen one opens to its full width.
+- **Several transitions at once, and a set for each profile.** Turn on *Pick several* under Transitions (or Ctrl+click) and one of them plays each time, at random. Choose a profile under *Choosing for* to give it a set of its own; profiles without one play the set chosen for every profile.
+- **Picks play at once, and smoothly.** The switcher gets the transition ready while you look at a wallpaper, so it starts the moment you pick it instead of most of a second later; the switcher, its zoom and transitions drawn by the graphics card now keep up with a high refresh rate screen (about 140 frames a second on a 144 Hz one, from 40 to 70); compiled transition shaders are kept, so a transition never waits on compiling; and preparing a transition no longer waits while a subject is being cut out.
+- **Screen time, like a phone's digital wellbeing.** Add **Screen time** to the top bar and it shows how long you have used the computer today, with a line or ring in your wallpaper's accent color that fills toward your daily limit and turns yellow, then red, near it. Click it for the last seven days, the apps you used most today, a heatmap of the hours you are at the computer and a calendar of the last half year. Set a daily limit and the look under **Settings → Top bar → Screen time**; Belie tells you once when you reach it. Only the app in front counts, not time away from the keys and mouse, and only app names and seconds are kept, on this computer, while the module is on the bar.
+- **Keep awake and Keyboard for the top bar.** **Keep awake** stops the computer and screen sleeping until you click it again; **Keyboard** shows the layout you are typing with, and a click changes to the next one.
+- **Focus timer for the top bar.** It counts down 25 minutes from a click, with a scroll to change how long.
+- **A Bluetooth panel.** Open it from the arrow beside Bluetooth in the system panel for a round core that shows what is connected and turns Bluetooth on and off, with your paired devices circling it as cards. Click headphones, earbuds or a speaker to connect or disconnect them right there: the card glides into the core, rings ripple out while it connects, and the core pops when it has (or shakes and says why when it could not). Mice, keyboards and phones still open the Bluetooth settings, since Windows connects those itself.
+- **A Wi-Fi panel.** Open it from the arrow beside Wi-Fi in the system panel for the network you are on in the middle, which leaves it with a click, and the networks in reach around it. Click one to join it, with the same connecting animation; Belie asks for the password when Windows does not know it. Wi-Fi turns on and off from the panel too.
+- **A volume mixer.** Click **Volume** on the bar for the device you are listening on, with a big level, a mute button and a slider, and tabs for every playback device, every microphone and every app that is playing, each with a slider of its own. Click a device's name to switch to it. Right-click Volume to mute; scrolling on it shows the new level under the bar for a moment.
+- **A system panel.** The new **System** module, put at the right end of the bar once, opens sliders for the volume and the screen's brightness, switches for Wi-Fi, Bluetooth, the microphone, sound, keep awake and focus (the arrow beside Wi-Fi, Bluetooth, the microphone or sound opens its own panel), and buttons to lock, sleep, sign out, restart and shut down; the last three ask for a second click. Scroll on it for the volume and right-click it to mute.
+- **Buttons on the bar.** Volume, Keep awake and Focus timer are buttons of their own, filled with your accent while on; Keyboard is a quiet one, and Battery fills to its charge, turning yellow, then red, as it runs low.
+- **Smooth live wallpapers, behind your icons.** Videos now play on the graphics card at their own frame rate instead of a few frames a second, and use far less of the processor. On Windows 11 24H2 and later they sit behind the desktop icons, which they used to cover. Where the graphics card cannot play a video, Belie plays it the old way.
+- **The lock screen comes up at once.** With **Show after idle** set to **Keys only**, Belie keeps a lock screen ready in the background, so the keys show it right away instead of after a few seconds.
+- **Screen time opens at once.** Its heatmaps are drawn in one go, so the panel opens in a tenth of the time, and a click that ends just off the module still counts.
+- **Long menus scroll**, and the top bar's **Add** menu lists its modules in two columns, so the newest ones are no longer cut off at the bottom of the screen.
+- **A bar that moves more smoothly.** Modules you can click lean toward the pointer and dip when pressed, and popups grow out of the bar and shrink back into it instead of fading in place.
+- **Timed changes say why they played no transition.** The log now notes each transition the slideshow plays, or why it skipped one, such as a window covering the desktop.
+- **A picked wallpaper zooms out of the switcher.** It grows from its card (or its wedge of the fan) to fill the screen and melts into its transition, which is already playing underneath.
+- **Every transition from skwd-wall's previews,** each several effects in a row: **Drift** (grains gather in a drifting cloud and settle into the new picture), **Ink and tilt** (pen and ink draw the subject while the old picture tips back and shatters), **Grain sweep** (a band of grains, then a burst of static), **Blueprint** (orange construction lines, a block fill, then the subject and the rest), and **Layers** now opens with sparks along the lines.
+- **A tidier Transitions page.** The preview and who you are choosing for sit side by side, the transitions are in groups that fold away, and the subject model has its own tab.
+- **Picking a wallpaper in the switcher plays its transition,** above your windows, then fades away from them. Before, it was skipped whenever windows covered the desktop.
+- **Layers,** a transition that draws the new wallpaper up the way an artist would: pencil lines, paper, ink, flat colour, then the picture.
+- **Two more switcher layouts,** after skwd-wall's: Depth, where the cards go back into the distance, and Sandy, one large card over a strip. Pick one at **Settings → Wallpaper switcher → Layout**.
+
+### Fixed
+
+- **Belie stays out of the way of games.** A timed wallpaper change could play its transition in the middle of a game, when the game seemed gone for a moment. It now waits until you have really left the game, and prepares nothing before then. The top bar and desktop widgets also rest while a full-screen app covers them: no readings, music, sound or drawing until you come back.
+- **The graphics card is really let go in the tray.** 5.2.7 meant to free it whenever no Belie window is open, so a laptop can change its graphics mode, but could keep holding it once its windows had closed. It now frees it every time.
+
+### Removed
+
+- **Fewer, more distinct choices.** The Shrink, Wave and Dissolve transitions and the Slanted switcher are gone, as they did much the same as Grow, Wipe, Pixel colonies and Slices. If you used one, Belie switches you to that one, and Fan is now the switcher you start with.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.2.7] - 2026-12-15 - Room for your laptop's graphics switch
 
 ### Fixed

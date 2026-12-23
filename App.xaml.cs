@@ -23,6 +23,7 @@ internal partial class App : System.Windows.Application
     private WallpaperKeys? _wallpaperKeys;
     private GameGuard? _gameGuard;
     private LockScreenService? _lockScreen;
+    private ScreenTimeTracker? _screenTime;
     private WallpaperSwitcher? _switcher;
     private EventWaitHandle[] _wallpaperEvents = Array.Empty<EventWaitHandle>();
     private readonly System.Windows.Threading.DispatcherTimer _barTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
@@ -49,6 +50,7 @@ internal partial class App : System.Windows.Application
     {
         // Before anything reads the data folder: the screensaver uses the one of the app that set it up.
         LockScreenSystem.UseDataOfItsApp();
+        if (LockScreenSystem.IsScreenSaverProcess) LockTiming.StartFromProcess("screensaver");
         // The workspace guard only waits for the top bar to end, so it skips the app entirely.
         if (TopBarProcess.RunGuard(Environment.GetCommandLineArgs().Skip(1).ToArray())) return;
         // Detached widget and wallpaper launches must never apply a pending update.
@@ -57,8 +59,10 @@ internal partial class App : System.Windows.Application
             {
                 if (Autostart.AutostartManager.IsEnabled()) Autostart.AutostartManager.SetEnabled(true);
             }).Run();
+        LockTiming.Mark("velopack");
         var app = new App();
         app.InitializeComponent();
+        LockTiming.Mark("app");
         app.Run();
     }
 
@@ -91,6 +95,7 @@ internal partial class App : System.Windows.Application
         {
             AppPaths.EnsureDirectories();
             Logger.Init(AppPaths.LogsDir);
+            LockTiming.Mark("startup");
 
             // Windows starts the screensaver copy of the app with /s to show it, /p to draw it in its settings, and /c or
             // nothing to set it up. It runs on its own, beside the app, and never touches the app's single instance.
@@ -101,7 +106,7 @@ internal partial class App : System.Windows.Application
                 {
                     ConfigureRendering(interactiveShell: true);
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    LockScreenWindow.RunScreenSaver(this);
+                    LockScreenWindow.RunScreenSaver(this, e.Args);
                     return;
                 }
                 if (request == LockScreenSystem.ScreenSaverRequest.Configure)
@@ -177,6 +182,7 @@ internal partial class App : System.Windows.Application
             var profileStore = new ProfileStore(AppPaths.ProfilesDir);
 
             _coordinator = new WallpaperCoordinator(profileStore, settingsStore, settings);
+            Engine.Gpu.GpuDevice.Warm(settings.AllTransitions()); // So that the first transition of the day starts on time.
             _coordinator.WallpaperChanged += (active, wallpaper) =>
             {
                 // Pictures this profile may show next get their subject cut out ahead of time.
@@ -249,6 +255,12 @@ internal partial class App : System.Windows.Application
                 ExitApplication,
                 ChangeWallpaper);
             _coordinator.StateChanged += () => _tray.Refresh();
+            var barFile = new TopBarStore(TopBarProcess.DefaultFile);
+            _screenTime = new ScreenTimeTracker(() =>
+            {
+                var bar = barFile.Load();
+                return (bar.Enabled && bar.Shows(BarModuleKind.ScreenTime), bar.ScreenTimeLimit);
+            }, limit => Dispatcher.BeginInvoke(() => _tray?.Tell("Screen time", $"You have used the computer for {ScreenTimeLog.Duration(limit * 60)} today, your daily limit.")));
 
             // Background watcher: a second launch signals this event to open the window.
             if (eventIsNew)
@@ -383,10 +395,12 @@ internal partial class App : System.Windows.Application
             if (action != WallpaperAction.Switcher) { _coordinator.StepWallpaper(action == WallpaperAction.Next ? 1 : -1); return; }
             if (_switcher != null) { _switcher.CloseSmoothly(); return; }
             if ((_coordinator.ActiveProfile ?? _coordinator.Profiles.FirstOrDefault()) is not { } profile) { OpenMainWindow(); return; }
-            var switcher = new WallpaperSwitcher(_coordinator.Settings, _coordinator.Profiles, profile, _coordinator.ChooseWallpaper,
-                WinForms.Screen.FromPoint(WinForms.Cursor.Position).Bounds);
+            var coordinator = _coordinator;
+            var switcher = new WallpaperSwitcher(coordinator.Settings, coordinator.Profiles, profile, coordinator.ChooseWallpaper,
+                WinForms.Screen.FromPoint(WinForms.Cursor.Position).Bounds) { Ready = coordinator.ReadyWallpaper };
             _switcher = switcher;
-            switcher.Closed += (_, _) => { if (_switcher == switcher) _switcher = null; MemoryTrim.Soon(); };
+            // A pick has taken what was prepared for it by now; anything else is let go.
+            switcher.Closed += (_, _) => { if (_switcher == switcher) _switcher = null; coordinator.ForgetReadyWallpaper(); MemoryTrim.Soon(); };
             await switcher.OpenAsync(_coordinator.CurrentMediaPath);
         }
         catch (Exception ex) { Logger.Error("The wallpaper switcher failed.", ex); _switcher = null; }
@@ -490,6 +504,7 @@ internal partial class App : System.Windows.Application
         _profileShortcuts?.Dispose();
         _wallpaperKeys?.Dispose();
         _lockScreen?.Dispose();
+        _screenTime?.Dispose();
         _desktopHosts?.Dispose();
         _desktopHosts = null;
         // Hand the live wallpaper over to a detached host process so it keeps playing

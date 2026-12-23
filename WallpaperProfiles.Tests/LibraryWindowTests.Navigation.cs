@@ -254,6 +254,9 @@ public sealed partial class LibraryWindowTests
             RenderWorkspace(main, "shell-" + name.ToLowerInvariant() + "-compact", 700, 650);
         }
         var page = (TransitionsPage)((ContentControl)main.FindName("TransitionsPane")).Content;
+        // The groups past the first are folded until opened.
+        VisualChildren(page).OfType<Expander>().Single(fold => System.Windows.Automation.AutomationProperties.GetAutomationId(fold) == "TransitionsClassic").IsExpanded = true;
+        page.UpdateLayout();
         VisualChildren(page).OfType<Button>().Single(button => Equals(button.Content, "Pixel colonies")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(page.SaveNow());
         Assert.Equal(WallpaperTransitionStyle.Colonies, settings.Load().WallpaperTransition);

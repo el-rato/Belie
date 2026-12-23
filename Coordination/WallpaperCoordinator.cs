@@ -30,6 +30,8 @@ internal sealed class WallpaperCoordinator : IDisposable
     private readonly SlideshowController _slideshow;
     private string _currentMediaPath = "";
     private bool _stepping;
+    /// <summary>The next wallpaper was asked for by hand, so it shows at once even behind the windows.</summary>
+    private bool _byHand;
     private readonly WallpaperTransition _transition = new() { TellsBar = true };
     private readonly LiveWallpaperController _live = new();
     private readonly IconSafeLiveController _iconSafeLive = new();
@@ -133,6 +135,7 @@ internal sealed class WallpaperCoordinator : IDisposable
         if (!_profiles.Any(p => p.Id == profileId)) return;
         _workspaceHeld = null;
         _resolver.SetManual(profileId, duration);
+        _byHand = true;
         if (duration.HasValue)
         {
             // A temporary choice must return to the existing default when no rule matches.
@@ -149,13 +152,27 @@ internal sealed class WallpaperCoordinator : IDisposable
     }
 
     /// <summary>Shows one of a profile's wallpapers now. A slideshow carries on from it, and the profile opens with it from now on.</summary>
-    public void ChooseWallpaper(Guid profileId, string path)
+    /// <param name="inView">Picked where it was seen, with nothing in the way: its transition plays above the windows.</param>
+    public void ChooseWallpaper(Guid profileId, string path, bool inView = false)
     {
         if (!_profiles.Any(profile => profile.Id == profileId)) return;
         RememberWallpaper(profileId, path);
+        _pickedInView = inView ? path : null;
+        _byHand = true;
         if (profileId == _currentId) _ = _slideshow.ShowAsync(path);
         else SwitchManually(profileId);
     }
+
+    /// <summary>Gets the transition to a wallpaper ready while it is looked at in the switcher, so a pick plays at once.</summary>
+    public void ReadyWallpaper(Guid profileId, string path)
+    {
+        if (_profiles.FirstOrDefault(profile => profile.Id == profileId) is not { } profile || _live.IsActive || _iconSafeLive.IsActive
+            || WallpaperEngine.IsVideoFile(path)) return;
+        _transition.Ready(path, profile.FitMode, _settings.TransitionFor(profile.Id, Random.Shared), holdCard: true);
+    }
+
+    /// <summary>The switcher closed without a pick.</summary>
+    public void ForgetReadyWallpaper() => _transition.Unready();
 
     /// <summary>Shows the next wallpaper of the active profile, or the one before.</summary>
     public void StepWallpaper(int by)
@@ -352,13 +369,28 @@ internal sealed class WallpaperCoordinator : IDisposable
         _slideshow.Start(profile, _settings.ChosenWallpapers.GetValueOrDefault(profile.Id));
     }
 
+    /// <summary>A wallpaper just picked in the switcher, whose transition is shown above the windows.</summary>
+    private string? _pickedInView;
+
     private async void ApplyMedia(string path, WallpaperProfile profile)
     {
+        var inView = string.Equals(_pickedInView, path, StringComparison.OrdinalIgnoreCase);
+        _pickedInView = null;
+        var byHand = _byHand || _stepping;
+        _byHand = false;
         if (_stepping) { _stepping = false; RememberWallpaper(profile.Id, path); }
         // GIFs discovered in a folder retain their existing static slideshow behavior.
         var live = WallpaperEngine.IsLiveFile(path) && (!Directory.Exists(profile.FolderPath)
             || profile.AdditionalWallpaperPaths.Contains(path, StringComparer.OrdinalIgnoreCase));
         var generation = WallpaperEngine.NextApplyGeneration();
+        bool Wanted() => generation == WallpaperEngine.ApplyGeneration && _currentId == profile.Id && !_disposed;
+        // Changing the wallpaper makes Explorer redraw and a transition uses the graphics card, both of which a game would feel.
+        // A change of its own accord waits until the game is left, and nothing is prepared for it before then.
+        if (!byHand && !inView && GameGuard.GameInFront())
+        {
+            Logger.Info($"Waiting for the game or full-screen app to be left before changing to {Path.GetFileName(path)}: {DesktopLayer.CoveringApp() ?? "it"} is in front.");
+            if (!await WallpaperTransition.WaitForDesktopAsync(GameGuard.GameInFront, Wanted, TimeSpan.FromSeconds(1), looks: 3)) return;
+        }
         if (live)
         {
             var media = new WallpaperProfile { FolderPath = path, FitMode = profile.FitMode,
@@ -379,11 +411,21 @@ internal sealed class WallpaperCoordinator : IDisposable
         else
         {
             // A video's last frame is not a wallpaper, so there is no picture to change from.
-            var style = _live.IsActive || _iconSafeLive.IsActive ? WallpaperTransitionStyle.None : _settings.Transition;
+            var style = _live.IsActive || _iconSafeLive.IsActive ? WallpaperTransitionStyle.None : _settings.TransitionFor(profile.Id, Random.Shared);
+            // A change of its own accord waits for the desktop to show, so its transition is seen rather than missed behind an app.
+            if (!byHand && !inView && WallpaperTransition.Shows(style) && DesktopLayer.IsDesktopHidden())
+            {
+                Logger.Info($"Waiting for the desktop to show before changing to {Path.GetFileName(path)}: {DesktopLayer.CoveringApp() ?? "windows"} covered it.");
+                _transition.Ready(path, profile.FitMode, style); // Prepared while it waits, so it starts the moment the desktop shows.
+                if (!await WallpaperTransition.WaitForDesktopAsync(() => DesktopLayer.IsDesktopHidden() || GameGuard.GameInFront(), Wanted,
+                    TimeSpan.FromMilliseconds(400), looks: 2)) return;
+            }
+            // Belie's own window in front would hide a transition played just above the desktop, so it plays above the windows, as a pick does.
+            if (!inView && WallpaperTransition.Shows(style) && DesktopLayer.IsHiddenOnlyByUs()) inView = true;
             _live.Stop();
             _iconSafeLive.Stop();
             if (!await _transition.ChangeAsync(path, profile.FitMode, style,
-                () => WallpaperEngine.SetWallpaperAsync(path, profile.FitMode, generation))) return;
+                () => WallpaperEngine.SetWallpaperAsync(path, profile.FitMode, generation), inView)) return;
         }
         if (generation != WallpaperEngine.ApplyGeneration || _currentId != profile.Id) return;
         _currentMediaPath = path;
@@ -452,8 +494,11 @@ internal sealed class WallpaperCoordinator : IDisposable
         return profile?.Name ?? "(deleted)";
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _tickTimer.Stop();
         _triggers.Dispose();
         _slideshow.Dispose();

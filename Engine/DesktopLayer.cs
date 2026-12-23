@@ -17,6 +17,11 @@ internal enum DesktopAttachMode
     /// through to the desktop).
     /// </summary>
     Overlay,
+    /// <summary>
+    /// Child of Progman between the icons and Windows' own wallpaper (Windows 11 24H2 and later,
+    /// whose desktop has no redirection bitmap). Behind the icons, like the classic layers.
+    /// </summary>
+    RaisedDesktop,
     Failed,
 }
 
@@ -27,6 +32,7 @@ internal enum DesktopAttachMode
 internal static class DesktopLayer
 {
     private const uint WM_SPAWN_WORKERW = 0x052C;
+    private const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
 
     // The mode used for the current attach, so display-change repositioning can keep
     // the same geometry (overlay windows must never regain full-monitor size, or the
@@ -108,6 +114,10 @@ internal static class DesktopLayer
 
         if (!legacyLayersSupported)
         {
+            if (Environment.GetEnvironmentVariable("BELIE_LIVE_ATTACH") != "overlay" && AttachRaised(hwnd, progman))
+            {
+                return DesktopAttachMode.RaisedDesktop;
+            }
             return AttachOverlay(hwnd, progman);
         }
 
@@ -146,6 +156,50 @@ internal static class DesktopLayer
         }
         PositionOverVirtualScreen(hwnd);
         return true;
+    }
+
+    /// <summary>
+    /// Windows 11 24H2 and later draw the desktop without a redirection bitmap: Progman holds
+    /// the icons (SHELLDLL_DefView, layered, so see-through around the icons) above its own
+    /// wallpaper WorkerW. A layered child of Progman placed between those two shows behind the
+    /// icons, and the icons keep all their clicks.
+    /// </summary>
+    private static bool AttachRaised(IntPtr hwnd, IntPtr progman)
+    {
+        if ((NativeMethods.GetWindowLong(progman, NativeMethods.GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) == 0)
+        {
+            return false;
+        }
+        var icons = NativeMethods.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (icons == IntPtr.Zero)
+        {
+            return false;
+        }
+        var ex = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+        ex = (ex & ~NativeMethods.WS_EX_TRANSPARENT) | NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+        _ = NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE, ex);
+        _ = NativeMethods.SetLayeredWindowAttributes(hwnd, 0, 255, NativeMethods.LWA_ALPHA);
+        if (!MakeChild(hwnd, progman))
+        {
+            return false;
+        }
+        StackRaised(hwnd, progman, icons);
+        _ = NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOW);
+        _lastMode = DesktopAttachMode.RaisedDesktop;
+        Logger.Info("Live wallpaper attached inside Progman, behind the desktop icons (24H2 desktop).");
+        return true;
+    }
+
+    /// <summary>Icons on top, then the live wallpaper, then Windows' own wallpaper.</summary>
+    private static void StackRaised(IntPtr hwnd, IntPtr progman, IntPtr icons)
+    {
+        const uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE;
+        _ = NativeMethods.SetWindowPos(hwnd, icons, 0, 0, 0, 0, flags | NativeMethods.SWP_SHOWWINDOW);
+        var wallpaper = FindWallpaperWorkerWChild(progman);
+        if (wallpaper != IntPtr.Zero)
+        {
+            _ = NativeMethods.SetWindowPos(wallpaper, hwnd, 0, 0, 0, 0, flags);
+        }
     }
 
     private static DesktopAttachMode AttachOverlay(IntPtr hwnd, IntPtr progman)
@@ -200,12 +254,12 @@ internal static class DesktopLayer
     /// app and the video stutter. Returns false when the desktop itself has focus or the
     /// foreground window is small (wallpaper still partially visible).
     /// </summary>
-    public static bool IsDesktopCovered()
+    public static bool IsDesktopCovered(bool skipOurs = false)
     {
         try
         {
             var fg = NativeMethods.GetForegroundWindow();
-            if (fg == IntPtr.Zero)
+            if (fg == IntPtr.Zero || skipOurs && IsOurs(fg))
             {
                 return false;
             }
@@ -267,8 +321,47 @@ internal static class DesktopLayer
         }
     }
 
+    /// <summary>Whether the wallpaper cannot be seen, behind one big window or several side by side. Belie's own windows do not count.</summary>
+    public static bool IsDesktopHidden() => IsDesktopCovered(skipOurs: true) || IsDesktopCoveredTogether(skipOurs: true);
+
+    private static HashSet<int> _ours = new();
+    private static DateTime _oursRead;
+
+    /// <summary>Whether a window belongs to Belie itself: the app, its top bar or its desktop widgets, which run as separate processes.</summary>
+    internal static bool IsOurs(IntPtr window)
+    {
+        _ = NativeMethods.GetWindowThreadProcessId(window, out var id);
+        if (DateTime.UtcNow - _oursRead > TimeSpan.FromSeconds(5))
+        {
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            var all = System.Diagnostics.Process.GetProcessesByName(self.ProcessName);
+            _ours = all.Select(process => process.Id).Append(self.Id).ToHashSet();
+            foreach (var process in all) process.Dispose();
+            _oursRead = DateTime.UtcNow;
+        }
+        return _ours.Contains((int)id);
+    }
+
+    /// <summary>Whether a window is the desktop itself, with its icons.</summary>
+    public static bool IsDesktopWindow(IntPtr window) => GetClassName(window) is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32";
+
+    /// <summary>The name of the program in front, for the log; null when it cannot be told.</summary>
+    public static string? CoveringApp()
+    {
+        try
+        {
+            var front = NativeMethods.GetForegroundWindow();
+            // Belie's own windows never count as covering, so naming one would only mislead.
+            if (IsOurs(front)) return null;
+            _ = NativeMethods.GetWindowThreadProcessId(front, out var id);
+            using var process = System.Diagnostics.Process.GetProcessById((int)id);
+            return process.ProcessName;
+        }
+        catch { return null; }
+    }
+
     /// <summary>Whether windows side by side hide the desktop, as tiles do, even when none of them does alone.</summary>
-    public static bool IsDesktopCoveredTogether()
+    public static bool IsDesktopCoveredTogether(bool skipOurs = false)
     {
         try
         {
@@ -280,8 +373,9 @@ internal static class DesktopLayer
                 if (!NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window)) return true;
                 // Windows that can be see-through hide nothing for certain.
                 var style = NativeMethods.GetWindowLong(window, NativeMethods.GWL_EXSTYLE);
-                if ((style & (NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT)) != 0 || GetClassName(window) is "Progman" or "WorkerW") return true;
+                if ((style & NativeMethods.WS_EX_TRANSPARENT) != 0 || SeeThrough(window, style) || GetClassName(window) is "Progman" or "WorkerW") return true;
                 if (NativeMethods.DwmGetWindowAttribute(window, NativeMethods.DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+                if (skipOurs && IsOurs(window)) return true;
                 if (NativeMethods.GetWindowRect(window, out var rect)) Cover(hidden, columns, rows, all, System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
                 return true;
             }, IntPtr.Zero);
@@ -289,6 +383,40 @@ internal static class DesktopLayer
         }
         catch { return false; }
     }
+
+    /// <summary>
+    /// Whether a layered window may let the desktop show through. Many apps' windows are layered yet fully opaque, as Electron's
+    /// are, and those hide the desktop like any other. One faded below full, keyed to a color, or drawn with its own per-pixel
+    /// alpha, as overlays are, is taken as see-through.
+    /// </summary>
+    private static bool SeeThrough(IntPtr window, int style)
+    {
+        if ((style & NativeMethods.WS_EX_LAYERED) == 0) return false;
+        if (!GetLayeredWindowAttributes(window, out _, out var alpha, out var flags)) return true; // Drawn with per-pixel alpha.
+        const uint ColorKey = 1, Alpha = 2;
+        return (flags & ColorKey) != 0 || (flags & Alpha) != 0 && alpha < 255;
+    }
+
+    /// <summary>
+    /// Whether Belie's own window is in front over much of the screen while nothing else hides the wallpaper, so a transition is
+    /// seen only if it plays above it. Belie's windows draw their own transparency, so their size tells rather than their style.
+    /// </summary>
+    public static bool IsHiddenOnlyByUs()
+    {
+        try
+        {
+            var front = NativeMethods.GetForegroundWindow();
+            if (front == IntPtr.Zero || !IsOurs(front) || !NativeMethods.IsWindowVisible(front) || NativeMethods.IsIconic(front)) return false;
+            if (!NativeMethods.GetWindowRect(front, out var rect)) return false;
+            var all = System.Windows.Forms.SystemInformation.VirtualScreen;
+            var seen = System.Drawing.Rectangle.Intersect(all, System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
+            return seen.Width * (double)seen.Height >= all.Width * (double)all.Height * .5 && !IsDesktopHidden();
+        }
+        catch { return false; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint key, out byte alpha, out uint flags);
 
     /// <summary>Marks the squares whose middle a window covers.</summary>
     internal static void Cover(bool[] hidden, int columns, int rows, System.Drawing.Rectangle all, System.Drawing.Rectangle window)

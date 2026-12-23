@@ -83,7 +83,7 @@ Pick one of eight looks and make it yours. Every module, part and workspace dot 
 
 - **Out of the way when you work.** The bar draws over your windows and slides away while one is under it. Rest the pointer at the top edge to bring it back, or give it its own strip like the taskbar.
 - **An island that grows** to show a new track, the volume or the workspace.
-- **20 kinds of module:** workspaces, window title, clock, media, visualizer, CPU, memory, disk, network, volume, battery, weather, launchers, your own text and scripts, and more.
+- **25 kinds of module:** workspaces, window title, clock, media, visualizer, CPU, memory, disk, network, volume, battery, weather, screen time, a focus timer, a system panel, launchers, your own text and scripts, and more.
 - **A live stylesheet.** The bar follows as you type, or as you save the file in any editor.
 - **Clicks and scrolls** on any module can run a command or a Belie action, such as `belie:wallpapers` or `belie:next-track`.
 
@@ -139,8 +139,6 @@ When you step away, or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>L</kbd>, a 
 
 Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>W</kbd> to go through the wallpapers of the profile you are on. The slideshow carries on from the one you pick.
 
-<img src="docs/images/switcher-slanted.jpg" alt="The wallpaper switcher with slanted cards" width="100%">
-
 <table>
   <tr>
     <td width="33%"><img src="docs/images/switcher-carousel.jpg" alt="Carousel layout"></td>
@@ -158,7 +156,7 @@ Move with the arrow keys or the wheel, <kbd>Enter</kbd> to choose, <kbd>Tab</kbd
 
 ## Transitions
 
-When the new picture has a clear subject, Belie dims the old wallpaper, outlines the subject over it and lets the new one spread from there. Or pick pixel colonies, grow, shrink, wipe, wave, blinds, spiral, dissolve or fade.
+When the new picture has a clear subject, Belie dims the old wallpaper, outlines the subject over it and lets the new one spread from there. Or pick pixel colonies, grow, wipe, blinds, spiral or fade, or one of the transitions your graphics card draws: warps, break-ups, sand, layers and short 3D scenes. Pick several and one plays at random each time, with a set of its own for any profile.
 
 <img src="docs/images/transition.gif" alt="A planet is outlined over the old wallpaper, then the new wallpaper spreads out from it" width="100%">
 
@@ -182,7 +180,7 @@ A profile is a set of wallpapers with a fit, a slideshow and rules. Pictures, fo
 <img src="docs/images/profiles.png" alt="A profile called Evening, with its wallpapers" width="100%">
 
 - Switch **by hand**, with a **shortcut**, on a **schedule**, or when something **happens**: on battery, idle, or when a program starts.
-- **Live wallpapers** from videos and GIFs, with no other app needed.
+- **Live wallpapers** from videos and GIFs, behind your desktop icons, with no other app needed.
 - **Discover** finds wallpapers on Wallhaven, with a content filter.
 - **13 themes** for the app itself, or write your own.
 
@@ -207,7 +205,7 @@ Closing the window leaves Belie in the tray. Right-click its icon and choose **E
 
 ## Privacy
 
-Your settings stay on your PC, in `%AppData%\Belie`. Sound for visualizers is analyzed in memory and thrown away. Belie goes online only for updates (GitHub), Discover (Wallhaven) and the weather, when you use them. Passwords for the lock screen are never stored, only salted hashes of them. A look from someone else can contain commands, so Belie shows them and asks before using them.
+Your settings stay on your PC, in `%AppData%\Belie`. Sound for visualizers is analyzed in memory and thrown away. Screen time keeps only app names and seconds, on this PC, and only while its module is on the bar. Belie goes online only for updates (GitHub), Discover (Wallhaven) and the weather, when you use them. Passwords for the lock screen are never stored, only salted hashes of them. A look from someone else can contain commands, so Belie shows them and asks before using them.
 
 ## About
 
@@ -230,5 +228,5 @@ The [codebase guide](docs/CODEBASE_GUIDE.md) explains how the source is laid out
 
 <div align="center">
 <sub>The wallpapers in these pictures were drawn for this page. The music and readings are samples.<br>
-Washi's clock uses <a href="Fonts/OFL-NotoSerifJP.txt">Noto Serif JP</a>, under the SIL Open Font License.</sub>
+Washi's clock uses <a href="Fonts/OFL-NotoSerifJP.txt">Noto Serif JP</a>, under the SIL Open Font License. Many graphics-card transitions follow <a href="THIRD-PARTY-NOTICES.md">skwd-paper, gl-transitions and three.js</a>, under the MIT License.</sub>
 </div>

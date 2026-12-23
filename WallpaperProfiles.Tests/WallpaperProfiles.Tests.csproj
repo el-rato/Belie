@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WallpaperProfiles.csproj" />
+    <!-- As in the app: the runtime's own System.Text.Json, not the newer one Vortice's packages list. -->
+    <PackageReference Include="System.Text.Json" Version="9.0.1" ExcludeAssets="all" />
   </ItemGroup>
 
 </Project>

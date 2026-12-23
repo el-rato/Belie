@@ -341,7 +341,10 @@
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
             <Border Background="{TemplateBinding Background}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                     CornerRadius="10" Padding="4" Margin="0,0,10,12" Effect="{StaticResource FloatElevation}">
-                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                <!-- A menu taller than the screen scrolls instead of running off it. -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                </ScrollViewer>
             </Border>
         </ControlTemplate></Setter.Value></Setter>
     </Style>

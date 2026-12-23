@@ -19,6 +19,8 @@ internal sealed class TransitionField
     public int[] Order { get; }
     /// <summary>The subject's outline in cells; empty for colonies.</summary>
     public IReadOnlyList<PointF[]> Lines { get; }
+    /// <summary>The subject, cell by cell, for the transitions drawn by the graphics card that trace it.</summary>
+    public bool[]? Mask { get; private set; }
 
     private TransitionField(int columns, int rows, float[] arrival, IReadOnlyList<PointF[]>? lines = null)
     {
@@ -51,20 +53,15 @@ internal sealed class TransitionField
         return new TransitionField(columns, rows, times);
     }
 
-    /// <summary>A circle that opens from a point, or closes on one.</summary>
-    public static TransitionField Circle(int columns, int rows, float x, float y, bool closing)
-        => From(columns, rows, (column, row) =>
-        {
-            var distance = MathF.Sqrt((column - x * columns) * (column - x * columns) + (row - y * rows) * (row - y * rows));
-            return closing ? -distance : distance;
-        });
+    /// <summary>A circle that opens from a point.</summary>
+    public static TransitionField Circle(int columns, int rows, float x, float y)
+        => From(columns, rows, (column, row) => MathF.Sqrt((column - x * columns) * (column - x * columns) + (row - y * rows) * (row - y * rows)));
 
-    /// <summary>A front that crosses the screen. Waves ripple along it.</summary>
-    public static TransitionField Wipe(int columns, int rows, double degrees, bool wave)
+    /// <summary>A straight front that crosses the screen.</summary>
+    public static TransitionField Wipe(int columns, int rows, double degrees)
     {
         float across = (float)Math.Cos(degrees * Math.PI / 180), down = (float)Math.Sin(degrees * Math.PI / 180);
-        var reach = Math.Max(columns, rows);
-        return From(columns, rows, (x, y) => x * across + y * down + (wave ? MathF.Sin((y * across - x * down) * MathF.Tau * 4 / reach) * reach * .05f : 0));
+        return From(columns, rows, (x, y) => x * across + y * down);
     }
 
     /// <summary>Strips that all open at once, across the given direction.</summary>
@@ -87,13 +84,76 @@ internal sealed class TransitionField
         });
     }
 
-    /// <summary>Cells in no particular order.</summary>
-    public static TransitionField Dissolve(int columns, int rows, int seed)
+    /// <summary>Cloudy noise: the thin parts clear first, the thick ones last. Color match plays it when there is no old picture.</summary>
+    private static TransitionField Clouds(int columns, int rows, int seed)
+    {
+        var noise = new Noise(seed);
+        var scale = Math.Max(columns, rows) / 5f;
+        return From(columns, rows, (x, y) =>
+            noise.At(x / scale, y / scale) * .55f + noise.At(x / scale * 2.3f + 40, y / scale * 2.3f) * .3f + noise.At(x / scale * 6f, y / scale * 6f + 80) * .15f);
+    }
+
+    /// <summary>A few spiky splashes that spread, and droplets flung around them.</summary>
+    public static TransitionField InkSplash(int columns, int rows, int seed)
     {
         var random = new Random(seed);
-        var times = new float[columns * rows];
-        for (var i = 0; i < times.Length; i++) times[i] = (float)random.NextDouble();
-        return new TransitionField(columns, rows, times);
+        var noise = new Noise(random.Next());
+        var reach = MathF.Sqrt(columns * columns + rows * rows);
+        var splashes = Enumerable.Range(0, 3 + random.Next(3)).Select(index => (
+            X: (float)random.NextDouble() * columns, Y: (float)random.NextDouble() * rows, Birth: index * .07f * reach, Spikes: random.Next(1000))).ToArray();
+        var drops = Enumerable.Range(0, 40).Select(_ =>
+        {
+            var splash = splashes[random.Next(splashes.Length)];
+            var angle = (float)random.NextDouble() * MathF.Tau;
+            var away = (.05f + .25f * (float)random.NextDouble()) * reach;
+            return (X: splash.X + MathF.Cos(angle) * away, Y: splash.Y + MathF.Sin(angle) * away, Birth: splash.Birth + away * .15f, Size: 1f + 3f * (float)random.NextDouble());
+        }).ToArray();
+        return From(columns, rows, (x, y) =>
+        {
+            var first = float.MaxValue;
+            foreach (var splash in splashes)
+            {
+                float dx = x - splash.X, dy = y - splash.Y;
+                // Longer arms in some directions than others.
+                var arms = noise.At((MathF.Atan2(dy, dx) / MathF.Tau + 1) * 26, splash.Spikes);
+                first = Math.Min(first, splash.Birth + MathF.Sqrt(dx * dx + dy * dy) / (.3f + arms * arms * arms * 2.4f));
+            }
+            foreach (var drop in drops)
+                first = Math.Min(first, drop.Birth + MathF.Sqrt((x - drop.X) * (x - drop.X) + (y - drop.Y) * (y - drop.Y)) * 4 / drop.Size);
+            return first + Rough(noise, x, y, reach) * .2f;
+        });
+    }
+
+    /// <summary>Where the two pictures already look alike changes first, so one seems to melt into the other.</summary>
+    /// <param name="difference">How different the pictures are in each cell, 0 to 1.</param>
+    public static TransitionField ColorMatch(int columns, int rows, float[] difference, int seed)
+    {
+        var noise = new Noise(seed);
+        return From(columns, rows, (x, y) => difference[y * columns + x] + (noise.At(x / 6f, y / 6f) - .5f) * .08f);
+    }
+
+    /// <summary>How different two pictures are at the middle of each cell, softened a little.</summary>
+    internal static float[] Difference(int[] first, int[] second, int columns, int rows)
+    {
+        var raw = new float[columns * rows];
+        for (var i = 0; i < raw.Length; i++)
+        {
+            int a = first[i], b = second[i];
+            float red = ((a >> 16 & 255) - (b >> 16 & 255)) / 255f, green = ((a >> 8 & 255) - (b >> 8 & 255)) / 255f, blue = ((a & 255) - (b & 255)) / 255f;
+            raw[i] = MathF.Sqrt(.3f * red * red + .5f * green * green + .2f * blue * blue);
+        }
+        // Single noisy cells would look like dissolve.
+        var result = new float[raw.Length];
+        for (var y = 0; y < rows; y++)
+            for (var x = 0; x < columns; x++)
+            {
+                float sum = 0; var count = 0;
+                for (var dy = -2; dy <= 2; dy++)
+                    for (var dx = -2; dx <= 2; dx++)
+                        if (x + dx >= 0 && x + dx < columns && y + dy >= 0 && y + dy < rows) { sum += raw[(y + dy) * columns + x + dx]; count++; }
+                result[y * columns + x] = sum / count;
+            }
+        return result;
     }
 
     private static TransitionField From(int columns, int rows, Func<int, int, float> when)
@@ -106,26 +166,49 @@ internal sealed class TransitionField
 
     private static readonly WallpaperTransitionStyle[] Choices =
     {
-        WallpaperTransitionStyle.Colonies, WallpaperTransitionStyle.Grow, WallpaperTransitionStyle.Shrink, WallpaperTransitionStyle.Wipe, WallpaperTransitionStyle.Wave,
-        WallpaperTransitionStyle.Blinds, WallpaperTransitionStyle.Spiral, WallpaperTransitionStyle.Dissolve, WallpaperTransitionStyle.Fade
+        WallpaperTransitionStyle.Colonies, WallpaperTransitionStyle.Grow, WallpaperTransitionStyle.Wipe, WallpaperTransitionStyle.Blinds,
+        WallpaperTransitionStyle.Spiral, WallpaperTransitionStyle.Fade, WallpaperTransitionStyle.InkSplash, WallpaperTransitionStyle.ColorMatch,
+        WallpaperTransitionStyle.Pixelate, WallpaperTransitionStyle.FadeThrough
     };
 
-    /// <summary>The style to play, which differs from the chosen one only when that is random.</summary>
-    public static WallpaperTransitionStyle Resolve(WallpaperTransitionStyle style, Random random)
-        => style == WallpaperTransitionStyle.Random ? Choices[random.Next(Choices.Length)] : style;
+    /// <summary>Styles that change the whole picture at once instead of cell by cell.</summary>
+    public static bool IsWhole(WallpaperTransitionStyle style)
+        => style is WallpaperTransitionStyle.Fade or WallpaperTransitionStyle.Pixelate or WallpaperTransitionStyle.FadeThrough || Gpu.GpuStyles.Uses(style);
 
-    /// <summary>Null for a fade, which has no cells.</summary>
-    public static TransitionField? For(TransitionOptions options, int columns, int rows, Func<bool[]?> subject, Random random) => options.Style switch
+    /// <summary>Every style that can play here, for picking one at random.</summary>
+    private static WallpaperTransitionStyle[] Playable => Gpu.GpuDevice.Available ? Choices.Concat(Gpu.GpuStyles.All).ToArray() : Choices;
+
+    /// <summary>The style to play: a random pick for Random, and a fade for a style the graphics card cannot draw here.</summary>
+    public static WallpaperTransitionStyle Resolve(WallpaperTransitionStyle style, Random random)
     {
-        WallpaperTransitionStyle.Fade => null,
-        WallpaperTransitionStyle.Grow or WallpaperTransitionStyle.Shrink => Circle(columns, rows, .2f + .6f * (float)random.NextDouble(), .2f + .6f * (float)random.NextDouble(), options.Style == WallpaperTransitionStyle.Shrink),
-        WallpaperTransitionStyle.Wipe or WallpaperTransitionStyle.Wave => Wipe(columns, rows, options.Angle, options.Style == WallpaperTransitionStyle.Wave),
+        style = Retired.Kept(style);
+        if (style == WallpaperTransitionStyle.Random) { var playable = Playable; return playable[random.Next(playable.Length)]; }
+        return Gpu.GpuStyles.Uses(style) && !Gpu.GpuDevice.Available ? WallpaperTransitionStyle.Fade : style;
+    }
+
+    /// <summary>The options a style plays with: some need more time than the setting gives them.</summary>
+    public static TransitionOptions Timed(TransitionOptions options)
+        => options with { Seconds = Math.Max(options.Seconds, Gpu.GpuStyles.ShortestSeconds(options.Style)) };
+
+    /// <summary>Null for the styles that have no cells, such as a fade.</summary>
+    /// <param name="difference">How different the old and new pictures are in each cell; only asked for when needed.</param>
+    public static TransitionField? For(TransitionOptions options, int columns, int rows, Func<bool[]?> subject, Random random, Func<float[]?>? difference = null) => options.Style switch
+    {
+        // Drawn by the graphics card, but around the subject: the field carries it there, and tells the bar when the colors arrive.
+        _ when Gpu.GpuStyles.Traces(options.Style) => subject() is { } found ? Outline(columns, rows, found, random.Next()).Holding(found) : null,
+        _ when IsWhole(options.Style) => null,
+        WallpaperTransitionStyle.InkSplash => InkSplash(columns, rows, random.Next()),
+        // Without the old picture there is nothing to compare, and clouds look the most alike.
+        WallpaperTransitionStyle.ColorMatch => difference?.Invoke() is { } apart ? ColorMatch(columns, rows, apart, random.Next()) : Clouds(columns, rows, random.Next()),
+        WallpaperTransitionStyle.Grow => Circle(columns, rows, .2f + .6f * (float)random.NextDouble(), .2f + .6f * (float)random.NextDouble()),
+        WallpaperTransitionStyle.Wipe => Wipe(columns, rows, options.Angle),
         WallpaperTransitionStyle.Blinds => Blinds(columns, rows, options.Angle),
         WallpaperTransitionStyle.Spiral => Spiral(columns, rows, (float)random.NextDouble()),
-        WallpaperTransitionStyle.Dissolve => Dissolve(columns, rows, random.Next()),
         WallpaperTransitionStyle.Automatic when subject() is { } mask => Outline(columns, rows, mask, random.Next()),
         _ => Colonies(columns, rows, random.Next())
     };
+
+    private TransitionField Holding(bool[] mask) { Mask = mask; return this; }
 
     /// <summary>Draws the subject's outline, fills it, then spreads out from it.</summary>
     public static TransitionField Outline(int columns, int rows, bool[] mask, int seed)
@@ -161,7 +244,7 @@ internal sealed class TransitionField
         for (var rank = 0; rank < cells.Length; rank++)
         {
             var value = .6f * (times[cells[rank]] - least) / range + .4f * rank / Math.Max(1, cells.Length - 1);
-            times[cells[rank]] = start + (end - start) * value;
+            times[cells[rank]] = Math.Min(end, start + (end - start) * value); // Rounding must not push the last cell past the end.
         }
     }
 

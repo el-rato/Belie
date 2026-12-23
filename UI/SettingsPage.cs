@@ -137,13 +137,14 @@ internal abstract partial class SettingsPage<T> : System.Windows.Controls.UserCo
     }
 
     /// <summary>A fold that holds settings few people need, so the page stays short.</summary>
-    protected void Folded(string title, string id, Action build)
+    protected Expander Folded(string title, string id, Action build)
     {
         var body = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
         var fold = new Expander { Header = title, Content = body, Margin = new Thickness(2, 0, 0, 10) };
         AutomationProperties.SetAutomationId(fold, id);
         Add(fold);
         Into(body, build);
+        return fold;
     }
 
     protected void Add(UIElement element) { _group = null; _panel.Children.Add(element); }

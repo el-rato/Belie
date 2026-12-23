@@ -14,9 +14,9 @@
     <ApplicationIcon>appicon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Keep this release version aligned with CHANGELOG.md; changes on main publish an update. -->
-    <Version>5.2.7</Version>
-    <FileVersion>5.2.7.0</FileVersion>
-    <AssemblyVersion>5.2.7.0</AssemblyVersion>
+    <Version>5.3.0</Version>
+    <FileVersion>5.3.0.0</FileVersion>
+    <AssemblyVersion>5.3.0.0</AssemblyVersion>
     <Product>Belie</Product>
     <Description>Wallpaper profiles with a top bar, tiling workspaces, desktop widgets, live wallpapers, scenes, schedules, and event triggers.</Description>
     <Copyright>Copyright © 2026</Copyright>
@@ -35,6 +35,12 @@
     <PackageReference Include="System.Management" Version="8.0.0" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="Velopack" Version="1.2.161" />
+    <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
+    <!-- Vortice's interop package lists a newer System.Text.Json than .NET 8's but none of its code uses it; Belie keeps the runtime's own. -->
+    <PackageReference Include="System.Text.Json" Version="9.0.1" ExcludeAssets="all" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <PackageReference Include="Vortice.DirectComposition" Version="3.8.3" />
+    <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -49,9 +55,12 @@
   <ItemGroup>
     <InternalsVisibleTo Include="WallpaperProfiles.Tests" />
     <EmbeddedResource Include="CHANGELOG.md" LogicalName="Belie.ReleaseNotes.md" />
+    <!-- Transition shaders, compiled for the graphics card when a transition first needs them. -->
+    <EmbeddedResource Include="Engine\Gpu\Shaders\*.hlsl" LogicalName="Belie.Shaders.%(Filename)%(Extension)" />
     <!-- Washi's clock and dates: a cut-down Noto Serif JP, under the SIL Open Font License beside it. -->
     <None Include="Fonts\BelieWashi-*.ttf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fonts\OFL-NotoSerifJP.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The test project lives inside this folder tree; keep its sources out of the app assembly. -->

@@ -74,13 +74,22 @@ internal sealed class GameGuard : IDisposable
         // Belie's own switcher and lock screen cover the screen too, and its keys must keep working there.
         if (TopBarWindow.IsBelie(process)) return false;
         if (SHQueryUserNotificationState(out var state) == 0 && state is Busy or Direct3DFullScreen or Presentation) return true;
-        if (NativeMethods.IsIconic(front) || !NativeMethods.GetWindowRect(front, out var rect)) return false;
+        return GameScreen() != null;
+    }
+
+    /// <summary>The monitor that another app's window in front fills completely, or null when none does.</summary>
+    internal static System.Drawing.Rectangle? GameScreen()
+    {
+        var front = NativeMethods.GetForegroundWindow();
+        if (front == IntPtr.Zero) return null;
+        NativeMethods.GetWindowThreadProcessId(front, out var process);
+        if (TopBarWindow.IsBelie(process) || NativeMethods.IsIconic(front) || !NativeMethods.GetWindowRect(front, out var rect)) return null;
         var info = new NativeMethods.MONITORINFOEX { Size = Marshal.SizeOf<NativeMethods.MONITORINFOEX>() };
         var monitor = NativeMethods.MonitorFromWindow(front, NativeMethods.MONITOR_DEFAULTTONEAREST);
-        if (monitor == IntPtr.Zero || !NativeMethods.GetMonitorInfo(monitor, ref info)) return false;
+        if (monitor == IntPtr.Zero || !NativeMethods.GetMonitorInfo(monitor, ref info)) return null;
+        var screen = System.Drawing.Rectangle.FromLTRB(info.Monitor.Left, info.Monitor.Top, info.Monitor.Right, info.Monitor.Bottom);
         return TopBarWindow.IsFullscreenApp(NativeMethods.ClassName(front),
-            System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom),
-            System.Drawing.Rectangle.FromLTRB(info.Monitor.Left, info.Monitor.Top, info.Monitor.Right, info.Monitor.Bottom));
+            System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom), screen) ? screen : null;
     }
 
     private const int Busy = 2, Direct3DFullScreen = 3, Presentation = 4;

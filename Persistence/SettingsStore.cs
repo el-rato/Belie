@@ -18,7 +18,7 @@ internal sealed class SettingsStore
                 var settings = AtomicJsonFile.Read<AppSettings>(_path);
                 if (settings != null)
                 {
-                    if (!Enum.IsDefined(settings.WallpaperTransition)) settings.WallpaperTransition = WallpaperTransitionStyle.Automatic;
+                    settings.WallpaperTransition = Enum.IsDefined(settings.WallpaperTransition) ? Retired.Kept(settings.WallpaperTransition) : WallpaperTransitionStyle.Automatic;
                     settings.TransitionSeconds = Clamp(settings.TransitionSeconds, .3, 6, 1.8);
                     settings.TransitionCell = Math.Clamp(settings.TransitionCell, 2, 48);
                     settings.TransitionGlowLength = Clamp(settings.TransitionGlowLength, .01, .4, .05);
@@ -26,7 +26,11 @@ internal sealed class SettingsStore
                     settings.TransitionDim = Clamp(settings.TransitionDim, 0, .9, .45);
                     settings.TransitionGlowColor ??= "";
                     settings.ChosenWallpapers ??= new();
-                    if (!Enum.IsDefined(settings.SwitcherLayout)) settings.SwitcherLayout = SwitcherLayout.Slanted;
+                    settings.TransitionSet = (settings.TransitionSet ?? new()).Where(Enum.IsDefined).Select(Retired.Kept).Distinct().ToList();
+                    settings.ProfileTransitions = (settings.ProfileTransitions ?? new())
+                        .Select(pair => (pair.Key, Styles: (pair.Value ?? new()).Where(Enum.IsDefined).Select(Retired.Kept).Distinct().ToList()))
+                        .Where(pair => pair.Styles.Count > 0).ToDictionary(pair => pair.Key, pair => pair.Styles);
+                    settings.SwitcherLayout = Enum.IsDefined(settings.SwitcherLayout) ? Retired.Kept(settings.SwitcherLayout) : SwitcherLayout.Fan;
                     if (!Enum.IsDefined(settings.SwitcherBackdrop)) settings.SwitcherBackdrop = SwitcherBackdrop.None;
                     settings.SwitcherSize = Clamp(settings.SwitcherSize, .12, .7, .37);
                     settings.SwitcherSlant = Clamp(settings.SwitcherSlant, -35, 35, 18);

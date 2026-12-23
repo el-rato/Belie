@@ -54,7 +54,7 @@ public sealed class BarActionSafetyTests
         look.RemoveCommands();
         // The script module carrying it is removed; the harmless module stays but its payload is cleared.
         Assert.DoesNotContain(look.Look.Normalize().Modules, module => module.Kind == BarModuleKind.Script);
-        var volume = Assert.Single(look.Look.Normalize().Modules);
+        var volume = Assert.Single(look.Look.Normalize().Modules, module => module.Kind == BarModuleKind.Volume);
         Assert.Equal("", volume.OnClick);
         Assert.Equal("belie:mute", volume.OnRightClick); // a recognized action is left alone
         Assert.Empty(look.Commands);

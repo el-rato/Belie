@@ -167,7 +167,13 @@ internal sealed class BarIsland : Canvas
         };
         SizeChanged += (_, _) => Place();
         Unloaded += (_, _) => { _back.Stop(); _rest.Stop(); _ticking.Stop(); _keys.Stop(); StopMoving(); };
-        Loaded += (_, _) => { if (_settings.IslandOnLockKeys) _keys.Start(); };
+        Loaded += (_, _) => { if (_settings.IslandOnLockKeys && IsVisible) _keys.Start(); };
+        // Behind a full-screen app nobody sees it. A key pressed meanwhile is not news afterwards.
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) { _keys.Stop(); _ticking.Stop(); _lockKeys = null; }
+            else if (IsLoaded && _settings.IslandOnLockKeys) _keys.Start();
+        };
     }
 
     private bool HasMusic => _settings.IslandShowsMusic && _playing is { HasSession: true };

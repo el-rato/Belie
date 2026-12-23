@@ -34,13 +34,65 @@ public sealed class WallpaperTransitionTests
     public void TheBarIsToldWhenTheTransitionReachesEachPartOfIt()
     {
         // A wipe heading down and to the right reaches the top edge before the bottom, and its left before its right.
-        var field = TransitionField.Wipe(160, 90, 30, wave: false);
+        var field = TransitionField.Wipe(160, 90, 30);
         var top = BarColorHandoff.Edge(field, 4, bottom: false);
         var bottom = BarColorHandoff.Edge(field, 4, bottom: true);
         Assert.Equal(BarColorHandoff.Slices, top.Length);
         Assert.True(top.Average() < bottom.Average());
         for (var i = 1; i < top.Length; i++) Assert.True(top[i - 1] <= top[i]);
         Assert.All(top.Concat(bottom), time => Assert.InRange(time, 0, 1.0001f));
+    }
+
+    [Fact]
+    public void NewTransitionsHaveTheirOwnShape()
+    {
+        const int columns = 160, rows = 90;
+        // Color match: cells that already look alike come first.
+        var difference = new float[columns * rows];
+        for (var cell = 0; cell < difference.Length; cell++) difference[cell] = cell % columns < columns / 2 ? 0 : 1;
+        var match = TransitionField.ColorMatch(columns, rows, difference, 1);
+        Assert.True(Enumerable.Range(0, difference.Length).Where(cell => difference[cell] == 0).Max(cell => match.Arrival[cell])
+            < Enumerable.Range(0, difference.Length).Where(cell => difference[cell] == 1).Min(cell => match.Arrival[cell]));
+    }
+
+    [Fact]
+    public void ColorMatchComparesTheOldPictureWithTheNew()
+    {
+        using var old = new Bitmap(64, 36, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        using var next = new Bitmap(64, 36, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        using (var graphics = Graphics.FromImage(old)) graphics.Clear(Color.Black);
+        using (var graphics = Graphics.FromImage(next)) { graphics.Clear(Color.Black); graphics.FillRectangle(Brushes.White, 32, 0, 32, 36); }
+        var plan = WallpaperTransition.Plan(next, new TransitionOptions(WallpaperTransitionStyle.ColorMatch, Cell: 4), new Random(1), old: old);
+        var field = plan.Field!;
+        float Side(bool right) => Enumerable.Range(0, field.Arrival.Length).Where(cell => cell % field.Columns >= field.Columns / 2 == right).Average(cell => field.Arrival[cell]);
+        Assert.True(Side(false) < Side(true));
+    }
+
+    [Fact]
+    public void PixelateIsCoarsestHalfwayAndFadeThroughPassesTheColor()
+    {
+        const int width = 120, height = 60;
+        var shown = new int[width * height];
+        using var next = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        for (var y = 0; y < height; y++) for (var x = 0; x < width; x++) next.SetPixel(x, y, Color.FromArgb(x * 2, y * 4, 100));
+        var held = GCHandle.Alloc(shown, GCHandleType.Pinned);
+        try
+        {
+            using var painter = new TransitionPainter(held.AddrOfPinnedObject(), width, height);
+            Array.Fill(shown, 0x102030);
+            painter.Begin(next, null, Color.FromArgb(250, 10, 20), Color.White, new TransitionOptions(WallpaperTransitionStyle.Pixelate));
+            painter.Draw(.5f);
+            // At the coarsest, a row is made of runs of one color.
+            var runs = Enumerable.Range(1, width - 1).Count(x => shown[20 * width + x] != shown[20 * width + x - 1]);
+            Assert.InRange(runs, 1, width / 3);
+
+            Array.Fill(shown, 0x102030);
+            painter.Begin(next, null, Color.FromArgb(250, 10, 20), Color.White, new TransitionOptions(WallpaperTransitionStyle.FadeThrough));
+            painter.Draw(.5f);
+            Assert.All(shown, pixel => Assert.Equal(0xFA0A14, pixel & 0xFFFFFF));
+            painter.Detach();
+        }
+        finally { held.Free(); }
     }
 
     [Fact]
@@ -108,6 +160,48 @@ public sealed class WallpaperTransitionTests
     }
 
     [Fact]
+    public void AWholeScreenTransitionStillSweepsTheBar()
+    {
+        var wave = BarColorHandoff.Wave();
+        Assert.Equal(BarColorHandoff.Slices, wave.Length);
+        // Left to right, starting after the transition does and done before it is.
+        for (var slice = 1; slice < wave.Length; slice++) Assert.True(wave[slice] > wave[slice - 1]);
+        Assert.True(wave[0] > 0);
+        Assert.True(wave[^1] + BarColorHandoff.WaveSoft < 1);
+    }
+
+    [Fact]
+    public async Task AChangeWaitsUntilTheDesktopShows()
+    {
+        var checks = 0;
+        // Covered for three looks, then the desktop shows.
+        Assert.True(await WallpaperTransition.WaitForDesktopAsync(() => ++checks <= 3, () => true, TimeSpan.FromMilliseconds(1)));
+        Assert.Equal(4, checks);
+        // Already in view: no wait at all.
+        Assert.True(await WallpaperTransition.WaitForDesktopAsync(() => false, () => true, TimeSpan.FromHours(1)));
+    }
+
+    [Fact]
+    public async Task AGameThatSeemsGoneForAMomentStillHoldsTheChange()
+    {
+        // In front, gone for two looks while a map loads, in front again, then really left.
+        var game = new Queue<bool>(new[] { true, true, false, false, true, false, false, false });
+        Assert.True(await WallpaperTransition.WaitForDesktopAsync(game.Dequeue, () => true, TimeSpan.FromMilliseconds(1), looks: 3));
+        Assert.Empty(game);
+        // Never in front: no wait at all.
+        Assert.True(await WallpaperTransition.WaitForDesktopAsync(() => false, () => true, TimeSpan.FromHours(1), looks: 3));
+    }
+
+    [Fact]
+    public async Task AWaitingChangeGivesWayToANewerOne()
+    {
+        var looks = 0;
+        // Still covered when something newer is shown, so this one is never made.
+        Assert.False(await WallpaperTransition.WaitForDesktopAsync(() => true, () => ++looks < 3, TimeSpan.FromMilliseconds(1)));
+        Assert.Equal(3, looks);
+    }
+
+    [Fact]
     public void SettingIsRememberedAndRepaired()
     {
         var file = Path.Combine(Path.GetTempPath(), "belie-transition-" + Guid.NewGuid().ToString("N") + ".json");
@@ -117,7 +211,7 @@ public sealed class WallpaperTransitionTests
             Assert.Equal(WallpaperTransitionStyle.Automatic, store.Load().WallpaperTransition);
             store.Save(new AppSettings { WallpaperTransition = WallpaperTransitionStyle.None });
             Assert.Equal(WallpaperTransitionStyle.None, store.Load().WallpaperTransition);
-            store.Save(new AppSettings { WallpaperTransition = (WallpaperTransitionStyle)42 });
+            store.Save(new AppSettings { WallpaperTransition = (WallpaperTransitionStyle)4242 });
             Assert.Equal(WallpaperTransitionStyle.Automatic, store.Load().WallpaperTransition);
         }
         finally { File.Delete(file); }
@@ -183,11 +277,11 @@ public sealed class WallpaperTransitionTests
         return Near(color.R) << 16 | Near(color.G) << 8 | Near(color.B);
     }
 
-    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr context, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string? type, string title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SystemParametersInfo(uint action, uint size, string value, uint flags);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
 
     private static IntPtr Below(IntPtr window)
     {
@@ -221,16 +315,20 @@ public sealed class WallpaperTransitionTests
             using var transition = new WallpaperTransition { EvenWhenCovered = true };
             var preparing = Stopwatch.StartNew();
             var appliedAfter = 0.0;
-            var change = transition.ChangeAsync(path, FitMode.Fill, WallpaperTransitionStyle.Automatic,
+            // Any style can be tried on the real desktop, such as one drawn by the graphics card.
+            var style = Enum.TryParse<WallpaperTransitionStyle>(Environment.GetEnvironmentVariable("BELIE_TRANSITION_STYLE"), out var chosen) ? chosen : WallpaperTransitionStyle.Automatic;
+            var change = transition.ChangeAsync(path, FitMode.Fill, style,
                 () =>
                 {
                     appliedAfter = preparing.Elapsed.TotalMilliseconds;
-                    SystemParametersInfo(0x14, 0, before.Path, 0); // Sets the same picture again, so that Explorer repaints.
+                    // Sets the same picture again, so that Explorer repaints; but never a picture that has since been replaced,
+                    // as by a running Belie's slideshow, which deletes the file it replaces.
+                    if (WallpaperTransition.CurrentWallpaper() == before && File.Exists(before.Path)) SystemParametersInfo(0x14, 0, before.Path, 0);
                     return Task.FromResult(true);
                 });
             IntPtr window;
             while ((window = FindWindow(null, WallpaperTransition.WindowTitle)) == IntPtr.Zero && preparing.Elapsed.TotalSeconds < 5) await Task.Delay(10);
-            Assert.NotEqual(IntPtr.Zero, window);
+            Assert.True(window != IntPtr.Zero, "No transition window. Log: " + string.Join(Environment.NewLine, Directory.GetFiles(directory, "*.log").Select(File.ReadAllText)));
             var shownAfter = preparing.Elapsed.TotalMilliseconds;
             await Task.Delay(30); // It is found before it has been put in its place.
             Assert.Equal(UI.DesktopWidgetWindow.FindDesktop(), Below(window)); // Directly above the desktop.
@@ -239,19 +337,16 @@ public sealed class WallpaperTransitionTests
             Assert.Equal(UI.DesktopWidgetWindow.FindDesktop(), Below(window));
             if (Environment.GetEnvironmentVariable("BELIE_TRANSITION_FRAMES") is { } frames)
             {
-                var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
-                using var shot = new Bitmap(screen.Width, screen.Height);
                 foreach (var at in new[] { 300, 600, 900, 1200, 1600 })
                 {
                     await Task.Delay(Math.Max(0, (int)(shownAfter + at - preparing.Elapsed.TotalMilliseconds)));
-                    using var graphics = Graphics.FromImage(shot);
-                    var context = graphics.GetHdc();
-                    PrintWindow(window, context, 2);
-                    graphics.ReleaseHdc(context);
-                    shot.Save(Path.Combine(frames, Path.GetFileNameWithoutExtension(path) + "-" + at + ".png"));
+                    var name = Path.Combine(frames, Path.GetFileNameWithoutExtension(path) + "-" + at + ".png");
+                    // As Windows composes it, which also shows the windows whose frames never leave the graphics card.
+                    using var composed = WindowCapture.Take(window);
+                    composed.Save(name);
                 }
             }
-            while (transition.IsPlaying && preparing.Elapsed.TotalSeconds < 8) await Task.Delay(20);
+            while (transition.IsPlaying && preparing.Elapsed.TotalSeconds < 15) await Task.Delay(20);
             Assert.False(transition.IsPlaying);
             Assert.Equal(IntPtr.Zero, FindWindow(null, WallpaperTransition.WindowTitle));
             Assert.Equal(before, WallpaperTransition.CurrentWallpaper());
@@ -272,7 +367,118 @@ public sealed class WallpaperTransitionTests
             var stopping = Stopwatch.StartNew();
             while (transition.IsPlaying) await Task.Delay(20);
             Assert.True(stopping.ElapsedMilliseconds < 1000);
-            Assert.DoesNotContain(Directory.GetFiles(directory, "*.log").Select(File.ReadAllText), text => text.Contains("transition"));
+
+            var complaints = Directory.GetFiles(directory, "*.log").SelectMany(File.ReadAllLines).Where(line => line.Contains("transition")).ToArray();
+            Assert.True(complaints.Length == 0, string.Join(Environment.NewLine, complaints));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    /// <summary>A wallpaper picked in the switcher is seen changing, even with windows over the desktop.</summary>
+    [Fact]
+    [Trait("Category", "Desktop")]
+    public async Task APickPlaysAboveTheWindows()
+    {
+        if (Environment.GetEnvironmentVariable("BELIE_DESKTOP_TESTS") != "1") return;
+        var directory = Path.Combine(Path.GetTempPath(), "belie-transition-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.Combine(directory, "next.png");
+            using (var picture = new Bitmap(1280, 720))
+            {
+                using (var graphics = Graphics.FromImage(picture)) graphics.Clear(Color.Teal);
+                picture.Save(path);
+            }
+            IntPtr window;
+            using var picked = new WallpaperTransition();
+            var shown = picked.ChangeAsync(path, FitMode.Fill, new TransitionOptions(WallpaperTransitionStyle.Layers, .8), () => Task.FromResult(true), inView: true);
+            var looking = Stopwatch.StartNew();
+            while ((window = FindWindow(null, WallpaperTransition.WindowTitle)) == IntPtr.Zero && looking.Elapsed.TotalSeconds < 5) await Task.Delay(10);
+            Assert.True(window != IntPtr.Zero, "No transition window for a picked wallpaper.");
+            var extended = 0;
+            for (var tries = 0; tries < 50 && ((extended = GetWindowLong(window, -20)) & 0x8) == 0; tries++) await Task.Delay(10);
+            Assert.True((extended & 0x8) != 0, "Not above the windows."); // WS_EX_TOPMOST
+            Assert.True((extended & 0x20) != 0 && (extended & 0x08000000) != 0, "Takes clicks or focus."); // WS_EX_TRANSPARENT, WS_EX_NOACTIVATE
+            Assert.True(await shown);
+            while (picked.IsPlaying && looking.Elapsed.TotalSeconds < 15) await Task.Delay(20);
+            Assert.Equal(IntPtr.Zero, FindWindow(null, WallpaperTransition.WindowTitle));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    /// <summary>
+    /// The whole pick, as it plays on screen: the switcher prepares the wallpaper being looked at, so its transition
+    /// starts at once, and the zoom and the transition both keep up with the screen.
+    /// </summary>
+    [Fact]
+    public void APickZoomsAndPlaysWithoutWaiting()
+    {
+        if (Environment.GetEnvironmentVariable("BELIE_DESKTOP_TESTS") != "1") return;
+        var directory = Path.Combine(Path.GetTempPath(), "belie-pick-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var files = Enumerable.Range(0, 5).Select(index =>
+            {
+                var path = Path.Combine(directory, $"{index}.png");
+                using var picture = new Bitmap(1920, 1080);
+                using (var graphics = Graphics.FromImage(picture))
+                using (var paint = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, 1920, 1080), Color.FromArgb(40 * index, 90, 160), Color.FromArgb(20, 30 * index, 60), 35f))
+                    graphics.FillRectangle(paint, 0, 0, 1920, 1080);
+                picture.Save(path);
+                return path;
+            }).ToArray();
+            string? failed = null;
+            long shownAfter = -1;
+            var zoom = (Frames: 0, Milliseconds: 0d, WorstGap: 0d);
+            (int Frames, double Milliseconds) run = default;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                    using var transition = new WallpaperTransition();
+                    var options = new TransitionOptions(WallpaperTransitionStyle.Layers, 1.5);
+                    var picked = Stopwatch.StartNew();
+                    Task<bool>? change = null;
+                    var profile = new WallpaperProfile { Name = "Pick" };
+                    var switcher = new UI.WallpaperSwitcher(new AppSettings { SwitcherLayout = SwitcherLayout.Carousel }, new[] { profile }, profile, (id, path, inView) =>
+                    {
+                        picked.Restart();
+                        change = transition.ChangeAsync(path, FitMode.Fill, options, () => Task.FromResult(true), inView);
+                        new Thread(() =>
+                        {
+                            while (FindWindow(null, WallpaperTransition.WindowTitle) == IntPtr.Zero && picked.Elapsed.TotalSeconds < 5) Thread.Sleep(1);
+                            shownAfter = picked.ElapsedMilliseconds;
+                        }) { IsBackground = true }.Start();
+                    }, System.Windows.Forms.Screen.PrimaryScreen!.Bounds, _ => files) { Ready = (_, path) => transition.Ready(path, FitMode.Fill, options) };
+                    var frame = new System.Windows.Threading.DispatcherFrame();
+                    switcher.Closed += (_, _) => frame.Continue = false;
+                    _ = switcher.OpenAsync(files[0]);
+                    // Looked at for a moment, as one is before it is picked.
+                    var look = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+                    look.Tick += (_, _) => { look.Stop(); switcher.Deck.MoveBy(1); };
+                    var pick = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2.8) };
+                    pick.Tick += (_, _) => { pick.Stop(); switcher.Deck.Choose(); };
+                    look.Start(); pick.Start();
+                    System.Windows.Threading.Dispatcher.PushFrame(frame);
+                    zoom = UI.WallpaperSwitcher.LastZoom;
+                    Assert.NotNull(change);
+                    while ((!change.IsCompleted || transition.IsPlaying) && picked.Elapsed.TotalSeconds < 10) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(10); }
+                    Assert.True(change.IsCompleted, "The change never finished.");
+                    run = transition.LastRun;
+                }
+                catch (Exception ex) { failed = ex.ToString(); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The pick did not finish.");
+            Assert.Null(failed);
+            _output.WriteLine($"transition window after {shownAfter} ms, transition {run.Frames * 1000 / run.Milliseconds:0} fps, zoom {zoom.Frames * 1000 / zoom.Milliseconds:0} fps (worst gap {zoom.WorstGap:0} ms)");
+            Assert.InRange(shownAfter, 0, 200); // Prepared while it was looked at.
+            Assert.True(zoom.Frames * 1000 / zoom.Milliseconds >= 90, "The zoom fell behind the screen.");
+            Assert.True(run.Frames * 1000 / run.Milliseconds >= 90, "The transition fell behind the screen.");
         }
         finally { Directory.Delete(directory, true); }
     }

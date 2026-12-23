@@ -13,13 +13,51 @@ namespace WallpaperProfiles.Tests;
 public sealed class WidgetAndBarOptionTests
 {
     [Fact]
+    public void RetiredTransitionsAndLayoutsBecomeTheNearestThatIsLeft()
+    {
+        var profile = Guid.NewGuid();
+        var path = Path.Combine(Path.GetTempPath(), "belie-retired-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(path, $$"""
+            { "WallpaperTransition": "Sketchbook", "TransitionSet": ["Wave", "Wipe", "SandGalaxy", "SandHelix"],
+              "ProfileTransitions": { "{{profile}}": ["Dissolve", "Shatter"] }, "SwitcherLayout": "Hand" }
+            """);
+        try
+        {
+            var settings = new SettingsStore(path).Load();
+            Assert.Equal(WallpaperTransitionStyle.Layers, settings.WallpaperTransition);
+            Assert.Equal(new[] { WallpaperTransitionStyle.Wipe, WallpaperTransitionStyle.SandDrift }, settings.TransitionSet);
+            Assert.Equal(new[] { WallpaperTransitionStyle.Colonies, WallpaperTransitionStyle.FlyingShards }, settings.ProfileTransitions[profile]);
+            Assert.Equal(SwitcherLayout.Fan, settings.SwitcherLayout);
+        }
+        finally { File.Delete(path); }
+        Assert.Equal(SwitcherLayout.Fan, new AppSettings().SwitcherLayout);
+        Assert.Equal(WallpaperTransitionStyle.Grow, TransitionField.Resolve(WallpaperTransitionStyle.Shrink, new Random(1)));
+    }
+
+    [Fact]
     public void EarlierBarSettingsBecomeModules()
     {
         var settings = JsonSerializer.Deserialize<TopBarSettings>("""{ "Enabled": true, "ShowTitle": false, "ShowMedia": true, "ShowCpu": false, "ShowBattery": false }""", JsonOptions.Shared)!.Normalize();
         Assert.Equal(new[] { BarModuleKind.Workspaces }, settings.Left!.Select(module => module.Kind));
         Assert.Equal(new[] { BarModuleKind.Clock }, settings.Center!.Select(module => module.Kind));
-        Assert.Equal(new[] { BarModuleKind.Media, BarModuleKind.Memory, BarModuleKind.Volume }, settings.Right!.Select(module => module.Kind));
+        Assert.Equal(new[] { BarModuleKind.Media, BarModuleKind.Memory, BarModuleKind.Volume, BarModuleKind.System }, settings.Right!.Select(module => module.Kind));
         Assert.DoesNotContain("ShowTitle", JsonSerializer.Serialize(settings, JsonOptions.Shared));
+    }
+
+    [Fact]
+    public void TheSystemModuleIsGivenOnceAtTheRightEnd()
+    {
+        var settings = JsonSerializer.Deserialize<TopBarSettings>("""{ "Right": [ { "Kind": "Bluetooth" }, { "Kind": "Battery" } ] }""", JsonOptions.Shared)!.Normalize();
+        // Bluetooth is one of the modules the system panel took over, so it goes.
+        Assert.Equal(new[] { BarModuleKind.Battery, BarModuleKind.System }, settings.Right!.Select(module => module.Kind));
+        // Taken away afterwards, it stays away.
+        settings.Right!.RemoveAt(1);
+        var again = JsonSerializer.Deserialize<TopBarSettings>(JsonSerializer.Serialize(settings, JsonOptions.Shared), JsonOptions.Shared)!.Normalize();
+        Assert.DoesNotContain(again.Modules, module => module.Kind == BarModuleKind.System);
+        // A bar that already has it somewhere keeps just that one.
+        var placed = new TopBarSettings { Left = new() { new(BarModuleKind.System) }, Right = new() }.Normalize();
+        Assert.Single(placed.Modules, module => module.Kind == BarModuleKind.System);
+        Assert.Empty(placed.Right!);
     }
 
     [Fact]
@@ -28,7 +66,7 @@ public sealed class WidgetAndBarOptionTests
         var settings = new TopBarSettings
         {
             Left = new() { new(BarModuleKind.Clock), new(BarModuleKind.Text) { Text = "a" }, new((BarModuleKind)99) },
-            Center = new() { new(BarModuleKind.Clock), new(BarModuleKind.Text) { Text = "b" } }, Right = new()
+            Center = new() { new(BarModuleKind.Clock), new(BarModuleKind.Text) { Text = "b" } }, Right = new(), SystemModuleGiven = true
         }.Normalize();
         Assert.Equal(2, settings.Left!.Count);
         Assert.Equal("b", Assert.Single(settings.Center!).Text);
@@ -148,23 +186,30 @@ public sealed class WidgetAndBarOptionTests
     [Fact]
     public void EveryTransitionReachesEveryCell()
     {
-        foreach (var style in Enum.GetValues<WallpaperTransitionStyle>().Except(new[] { WallpaperTransitionStyle.None, WallpaperTransitionStyle.Fade, WallpaperTransitionStyle.Random }))
+        foreach (var style in Enum.GetValues<WallpaperTransitionStyle>().Where(style => !TransitionField.IsWhole(style)).Except(new[] { WallpaperTransitionStyle.None, WallpaperTransitionStyle.Random }))
         {
             var field = TransitionField.For(style, 80, 45, () => null, new Random(3))!;
             Assert.Equal(80 * 45, field.Order.Distinct().Count());
             Assert.InRange(field.Arrival.Min(), 0, .05f); Assert.InRange(field.Arrival.Max(), .9f, 1f);
         }
-        Assert.Null(TransitionField.For(WallpaperTransitionStyle.Fade, 80, 45, () => null, new Random(3)));
+        foreach (var whole in new[] { WallpaperTransitionStyle.Fade, WallpaperTransitionStyle.Pixelate, WallpaperTransitionStyle.FadeThrough })
+            Assert.Null(TransitionField.For(whole, 80, 45, () => null, new Random(3)));
         for (var seed = 0; seed < 40; seed++)
             Assert.DoesNotContain(TransitionField.Resolve(WallpaperTransitionStyle.Random, new Random(seed)), new[] { WallpaperTransitionStyle.Random, WallpaperTransitionStyle.None });
-        var right = TransitionField.Wipe(80, 45, 0, false); var down = TransitionField.Wipe(80, 45, 90, false);
+        var right = TransitionField.Wipe(80, 45, 0); var down = TransitionField.Wipe(80, 45, 90);
         Assert.True(right.Arrival[0] < right.Arrival[79] && down.Arrival[0] < down.Arrival[44 * 80]);
     }
 
     [Theory]
     [InlineData(WallpaperTransitionStyle.Fade, true)]
-    [InlineData(WallpaperTransitionStyle.Wave, true)]
-    [InlineData(WallpaperTransitionStyle.Dissolve, false)]
+    [InlineData(WallpaperTransitionStyle.Wipe, true)]
+    [InlineData(WallpaperTransitionStyle.Spiral, false)]
+    [InlineData(WallpaperTransitionStyle.Pixelate, false)]
+    [InlineData(WallpaperTransitionStyle.FadeThrough, true)]
+    [InlineData(WallpaperTransitionStyle.ColorMatch, true)]
+    [InlineData(WallpaperTransitionStyle.InkSplash, false)]
+    [InlineData(WallpaperTransitionStyle.Crosswarp, false)] // Drawn by the graphics card, or faded where there is none.
+    [InlineData(WallpaperTransitionStyle.SandDrift, true)]
     public void PaintingEndsOnExactlyTheNewPicture(WallpaperTransitionStyle style, bool glow)
     {
         const int width = 130, height = 70;

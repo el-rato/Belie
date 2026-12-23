@@ -14,7 +14,7 @@ namespace WallpaperProfiles.Engine;
 /// Plays the change from one wallpaper picture to the next in windows just above the desktop, below every app and
 /// widget. The real wallpaper is replaced underneath, so nothing is left behind when the windows go away.
 /// </summary>
-internal sealed class WallpaperTransition : IDisposable
+internal sealed partial class WallpaperTransition : IDisposable
 {
     public const string WindowTitle = "Belie wallpaper transition";
     private const double FadeTime = 130;
@@ -39,6 +39,8 @@ internal sealed class WallpaperTransition : IDisposable
         public required List<Scene> Scenes;
         public required string Path;
         public required Func<Task<bool>> Apply;
+        /// <summary>Plays above every window rather than just above the desktop.</summary>
+        public bool OnTop;
         public bool Started;
         public readonly TaskCompletionSource<bool> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -50,25 +52,156 @@ internal sealed class WallpaperTransition : IDisposable
 
     /// <summary>Frames drawn and time taken by the last transition.</summary>
     internal (int Frames, double Milliseconds) LastRun { get; private set; }
+    /// <summary>The longest wait between two frames of the last transition, in milliseconds.</summary>
+    internal double LastWorstGap { get; private set; }
     internal bool EvenWhenCovered { get; init; }
     /// <summary>Lets the top bar change its colors as the transition reaches it.</summary>
     internal bool TellsBar { get; init; }
     internal bool IsPlaying { get { lock (_gate) return _playing; } }
 
+    /// <summary>A transition being prepared before it is asked for.</summary>
+    private sealed class Readying(string path, FitMode fit, string old)
+    {
+        public string Path { get; } = path;
+        public FitMode Fit { get; } = fit;
+        /// <summary>The wallpaper it changes from, which has to be the same when it plays.</summary>
+        public string Old { get; } = old;
+        public Task<List<Scene>?> Scenes = Task.FromResult<List<Scene>?>(null);
+        /// <summary>Played, so it is no longer this one's to dispose.</summary>
+        public bool Taken;
+        /// <summary>The graphics card, kept open for it. Set before <see cref="Scenes"/> completes.</summary>
+        public Gpu.GpuDevice? Card;
+        public bool Matches(string path, FitMode fit) => Fit == fit && string.Equals(Path, path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private Readying? _ready;
+
+    /// <summary>Whether a transition of this kind can be shown at all.</summary>
+    internal static bool Shows(TransitionOptions options) => options.Style != WallpaperTransitionStyle.None && System.Windows.SystemParameters.ClientAreaAnimation
+        && !System.Windows.SystemParameters.HighContrast && !System.Windows.SystemParameters.IsRemoteSession;
+
+    /// <summary>
+    /// Starts preparing the transition to a picture that may be chosen soon, as one looked at in the switcher, so that
+    /// it can start the moment it is. Only the newest is kept, and one is prepared at a time.
+    /// </summary>
+    /// <param name="holdCard">Keeps the graphics card open for it, as opening it takes a fifth of a second. Only for something on
+    /// screen, as the switcher: a change waiting for a game to be left may wait for hours, and the card must be free meanwhile.</param>
+    public void Ready(string path, FitMode fit, TransitionOptions options, bool holdCard = false)
+    {
+        if (_disposed || !Shows(options) || path.Length == 0) return;
+        lock (_gate)
+        {
+            if (_ready?.Matches(path, fit) == true) return;
+            var before = _ready;
+            var next = new Readying(path, fit, CurrentWallpaper().Path);
+            _ready = next;
+            next.Scenes = Follow(before, next, options, holdCard);
+        }
+    }
+
+    /// <summary>Lets go of whatever was prepared ahead.</summary>
+    public void Unready()
+    {
+        Readying? left;
+        lock (_gate) { left = _ready; _ready = null; }
+        if (left != null) _ = Drop(left);
+    }
+
+    private async Task<List<Scene>?> Follow(Readying? before, Readying next, TransitionOptions options, bool holdCard)
+    {
+        if (before != null) await Drop(before);
+        // Passed over for a newer one while it waited.
+        lock (_gate) if (_ready != next && !next.Taken) return null;
+        try
+        {
+            return await Prepare(() =>
+            {
+                var scenes = Load(next.Path, next.Fit, options);
+                if (holdCard && scenes is { Count: > 0 } && Gpu.GpuStyles.Uses(scenes[0].Options.Style) && Gpu.GpuDevice.Shared is { } card)
+                {
+                    card.Hold();
+                    next.Card = card;
+                }
+                return scenes;
+            });
+        }
+        catch (Exception ex) { Logger.Warn("A transition could not be prepared ahead: " + ex.Message); return null; }
+    }
+
+    private async Task Drop(Readying left)
+    {
+        List<Scene>? scenes = null;
+        try { scenes = await left.Scenes; } catch { }
+        lock (_gate) if (left.Taken) return;
+        left.Card?.LetGo();
+        if (scenes != null) Dispose(scenes);
+    }
+
+    /// <summary>What was prepared ahead for this picture, which the caller now owns; null when there is none to use.</summary>
+    private async Task<List<Scene>?> TakeReady(string path, FitMode fit)
+    {
+        Readying? ready;
+        lock (_gate)
+        {
+            ready = _ready?.Matches(path, fit) == true ? _ready : null;
+            if (ready == null) return null;
+            _ready = null;
+            ready.Taken = true;
+        }
+        List<Scene>? scenes = null;
+        try { scenes = await ready.Scenes; } catch { }
+        ready.Card?.LetGo(); // It stays open for a while yet, and playing holds it again.
+        if (scenes != null && !string.Equals(ready.Old, CurrentWallpaper().Path, StringComparison.OrdinalIgnoreCase))
+        {
+            Dispose(scenes); // The wallpaper changed meanwhile, so it starts from the wrong picture.
+            return null;
+        }
+        return scenes;
+    }
+
+    /// <summary>
+    /// Waits until the wallpaper can be seen, so a change nobody asked for by hand is not made unseen behind the windows.
+    /// False when the change stopped being wanted meanwhile.
+    /// </summary>
+    /// <param name="looks">How many looks in a row must find it in view after it was hidden. A game changing its window, as when a
+    /// map loads, can seem gone for a moment.</param>
+    internal static async Task<bool> WaitForDesktopAsync(Func<bool> hidden, Func<bool> stillWanted, TimeSpan every, int looks = 1)
+    {
+        var clear = hidden() ? 0 : looks;
+        while (clear < looks)
+        {
+            await Task.Delay(every);
+            if (!stillWanted()) return false;
+            clear = hidden() ? 0 : clear + 1;
+        }
+        return stillWanted();
+    }
+
     /// <summary>
     /// Changes the wallpaper with a transition, or plainly when a transition cannot be shown.
     /// Completes when the wallpaper itself has been set, while the transition may still be playing.
     /// </summary>
-    public async Task<bool> ChangeAsync(string path, FitMode fit, TransitionOptions options, Func<Task<bool>> apply)
+    /// <param name="inView">The wallpaper was picked where it was seen, as in the switcher: the transition plays above the windows
+    /// and fades away from them, instead of only where the desktop shows.</param>
+    public async Task<bool> ChangeAsync(string path, FitMode fit, TransitionOptions options, Func<Task<bool>> apply, bool inView = false)
     {
-        if (_disposed || options.Style == WallpaperTransitionStyle.None || !System.Windows.SystemParameters.ClientAreaAnimation
-            || System.Windows.SystemParameters.HighContrast || System.Windows.SystemParameters.IsRemoteSession || !EvenWhenCovered && (DesktopLayer.IsDesktopCovered() || DesktopLayer.IsDesktopCoveredTogether())) return await apply();
+        if (_disposed || !Shows(options)) return await apply();
+        if (!EvenWhenCovered && !inView && DesktopLayer.IsDesktopHidden())
+        {
+            // Nobody would see it. Said in the log, as a missing transition is otherwise a mystery.
+            if (TellsBar) Logger.Info($"No transition for {Path.GetFileName(path)}: {DesktopLayer.CoveringApp() ?? "windows"} covered the desktop.");
+            return await apply();
+        }
         var request = Interlocked.Increment(ref _request);
-        List<Scene>? scenes = null;
-        try { scenes = await Prepare(() => Load(path, fit, options)); }
+        var scenes = await TakeReady(path, fit);
+        try { scenes ??= await Prepare(() => Load(path, fit, options)); }
         catch (Exception ex) { Logger.Warn("The wallpaper transition could not be prepared: " + ex.Message); }
-        if (scenes == null) return await apply();
-        var change = new Change { Scenes = scenes, Path = path, Apply = apply };
+        if (scenes == null)
+        {
+            if (TellsBar) Logger.Info($"No transition for {Path.GetFileName(path)}: it could not be prepared.");
+            return await apply();
+        }
+        var change = new Change { Scenes = scenes, Path = path, Apply = apply, OnTop = inView };
         Change? replaced = null;
         var start = false;
         lock (_gate)
@@ -119,7 +252,8 @@ internal sealed class WallpaperTransition : IDisposable
         var scenes = new List<Scene>();
         try
         {
-            options = options with { Style = TransitionField.Resolve(options.Style, Random.Shared) };
+            options = TransitionField.Timed(options with { Style = TransitionField.Resolve(options.Style, Random.Shared) });
+            Gpu.GpuDevice.Shared?.Prepare(options.Style); // Compiling takes a moment, which belongs here and not in the first frame.
             var screens = System.Windows.Forms.Screen.AllScreens.Select(screen => screen.Bounds).ToArray();
             var all = screens.Aggregate(Rectangle.Union);
             var map = fit == FitMode.Tile ? null : SubjectModel.Cached(path);
@@ -134,13 +268,16 @@ internal sealed class WallpaperTransition : IDisposable
                     cutout = (map, new RectangleF((place.X - screen.X) / (float)screen.Width, (place.Y - screen.Y) / (float)screen.Height,
                         place.Width / (float)screen.Width, place.Height / (float)screen.Height));
                 }
-                var (field, glow, line, sized) = Plan(next, options, Random.Shared, cutout);
+                var before = Render(old, current.Fit, screen, all);
+                var (field, glow, line, sized) = Plan(next, options, Random.Shared, cutout, before);
                 // The painter lights a cell when progress * (1 + burn) passes its arrival, and finishes it burn later.
                 var burn = sized.Glow ? (float)sized.GlowLength : 0;
-                float[] Edge(bool bottom) => field == null ? new float[BarColorHandoff.Slices]
+                // Whole-screen transitions, as the graphics card's, have no cells arriving one by one, so the bar gets a wave of its own
+                // across it instead of changing as one block.
+                float[] Edge(bool bottom) => field == null ? BarColorHandoff.Wave()
                     : BarColorHandoff.Edge(field, sized.Cell, bottom).Select(arrival => arrival / (1 + burn)).ToArray();
-                scenes.Add(new Scene { Bounds = screen, New = next, Old = Render(old, current.Fit, screen, all), Field = field, Glow = glow, Line = line, Options = sized,
-                    Top = Edge(false), Bottom = Edge(true), Soft = field == null ? 1 : burn / (1 + burn) });
+                scenes.Add(new Scene { Bounds = screen, New = next, Old = before, Field = field, Glow = glow, Line = line, Options = sized,
+                    Top = Edge(false), Bottom = Edge(true), Soft = field == null ? BarColorHandoff.WaveSoft : burn / (1 + burn) });
             }
             return scenes;
         }
@@ -150,7 +287,7 @@ internal sealed class WallpaperTransition : IDisposable
     /// <summary>What a transition to a picture will look like.</summary>
     /// <param name="cutout">The picture's saved cut-out, and where the whole picture lands as fractions of <paramref name="next"/>.</param>
     internal static (TransitionField? Field, Color Glow, Color Line, TransitionOptions Options) Plan(Bitmap next, TransitionOptions options, Random random,
-        (byte[] Map, RectangleF Place)? cutout = null)
+        (byte[] Map, RectangleF Place)? cutout = null, Bitmap? old = null)
     {
         // Tiny squares on a huge screen would take longer to plan than to play.
         var cell = Math.Max(Math.Max(1, options.Cell), (int)Math.Ceiling(Math.Sqrt(next.Width * (double)next.Height / 1_000_000)));
@@ -158,7 +295,8 @@ internal sealed class WallpaperTransition : IDisposable
         var (small, width, height) = Sample(next);
         var field = TransitionField.For(options, columns, rows, () =>
             ((cutout is { } cut ? SubjectFinder.FromCutout(cut.Map, cut.Place, width, height) : null) ?? SubjectFinder.Find(small, width, height)) is { } mask
-            ? SubjectFinder.Scale(mask, width, height, columns, rows) : null, random);
+            ? SubjectFinder.Scale(mask, width, height, columns, rows) : null, random,
+            () => old == null ? null : TransitionField.Difference(Centers(old, cell, columns, rows), Centers(next, cell, columns, rows), columns, rows));
         var glow = HexColor.TryParse(options.GlowColor, out var chosen) ? Color.FromArgb(chosen.R, chosen.G, chosen.B) : Vivid(small);
         return (field, glow, Lightest(small), options with { Cell = cell });
     }
@@ -219,6 +357,24 @@ internal sealed class WallpaperTransition : IDisposable
         return result;
     }
 
+    /// <summary>The pixel in the middle of each cell.</summary>
+    private static int[] Centers(Bitmap bitmap, int cell, int columns, int rows)
+    {
+        var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            var result = new int[columns * rows];
+            for (var y = 0; y < rows; y++)
+                for (var x = 0; x < columns; x++)
+                {
+                    int px = Math.Min(bitmap.Width - 1, x * cell + cell / 2), py = Math.Min(bitmap.Height - 1, y * cell + cell / 2);
+                    result[y * columns + x] = Marshal.ReadInt32(data.Scan0, py * data.Stride + px * 4);
+                }
+            return result;
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
+
     private static (int[] Pixels, int Width, int Height) Sample(Bitmap bitmap)
     {
         var width = 192;
@@ -264,7 +420,7 @@ internal sealed class WallpaperTransition : IDisposable
 
     private void Play()
     {
-        var windows = new List<Surface>();
+        var windows = new List<ISurface>();
         Change? change = null, missed = null;
         try
         {
@@ -299,19 +455,20 @@ internal sealed class WallpaperTransition : IDisposable
         catch (Exception ex) { change.Done.TrySetException(ex); }
     }
 
-    private void Run(Change change, List<Surface> windows)
+    private void Run(Change change, List<ISurface> windows)
     {
         try
         {
-            if (windows.Count > 0 && !windows.Select(window => window.Bounds).SequenceEqual(change.Scenes.Select(scene => scene.Bounds)))
+            if (windows.Count > 0 && (!windows.Select(window => window.Bounds).SequenceEqual(change.Scenes.Select(scene => scene.Bounds))
+                || windows.Any(window => window.Composed != WantsComposition(change.Scenes[0]) || window.OnTop != change.OnTop)))
             {
-                foreach (var window in windows) window.Dispose(); // The displays changed.
+                foreach (var window in windows) window.Dispose(); // The displays changed, or the kind of window this transition needs.
                 windows.Clear();
             }
             var fresh = windows.Count == 0;
             for (var i = 0; i < change.Scenes.Count; i++)
             {
-                if (fresh) windows.Add(new Surface(change.Scenes[i].Bounds, change.Scenes[i].Old));
+                if (fresh) windows.Add(Open(change.Scenes[i], change.OnTop));
                 // Already on screen: it carries on from whatever it shows now.
                 windows[i].Begin(change.Scenes[i]);
             }
@@ -324,7 +481,9 @@ internal sealed class WallpaperTransition : IDisposable
                     scene.Top.Select(at => at * length).ToArray(), scene.Bottom.Select(at => at * length).ToArray(),
                     Math.Max(180, scene.Soft * length))).ToArray()));
             var frames = 0;
-            var drawn = double.NegativeInfinity;
+            double drawn = double.NegativeInfinity, worst = 0;
+            // The graphics card draws a frame for every refresh of the screen; drawing on the processor is held to fewer.
+            var every = windows.All(window => window.Composed) ? 0 : FrameTime - 2;
             Task<bool>? apply = null;
             while (true)
             {
@@ -333,9 +492,10 @@ internal sealed class WallpaperTransition : IDisposable
                 // Until it covers the desktop, the window shows the old picture above the same old picture.
                 var alpha = fresh ? (byte)Math.Round(255 * Math.Min(1, time / FadeTime)) : (byte)255;
                 var progress = (float)Math.Min(1, time / length);
-                if (time - drawn >= FrameTime - 2 || progress >= 1 || alpha == 255 && apply == null)
+                if (time - drawn >= every || progress >= 1 || alpha == 255 && apply == null)
                 {
                     foreach (var window in windows) { window.SetAlpha(alpha); window.Draw(progress); }
+                    if (frames > 0) worst = Math.Max(worst, time - drawn);
                     frames++; drawn = time;
                 }
                 if (apply == null && alpha == 255) { change.Started = true; apply = change.Apply(); _ = Report(change, apply); }
@@ -347,6 +507,8 @@ internal sealed class WallpaperTransition : IDisposable
                 if (NativeMethods.DwmFlush() != 0) Thread.Sleep(10);
             }
             LastRun = (frames, clock.Elapsed.TotalMilliseconds);
+            LastWorstGap = worst;
+            if (TellsBar) Logger.Info($"Played {change.Scenes[0].Options.Style} for {Path.GetFileName(change.Path)}: {frames} frames in {clock.Elapsed.TotalSeconds:0.0} s{(change.OnTop ? ", above the windows" : "")}.");
             lock (_gate) if (_next != null) return; // The windows stay for the change that comes next.
             var fade = Stopwatch.StartNew();
             while (fade.Elapsed.TotalMilliseconds < FadeTime && !_disposed)
@@ -382,7 +544,7 @@ internal sealed class WallpaperTransition : IDisposable
     }
 
     /// <summary>One screen's window and the picture it shows.</summary>
-    private sealed unsafe class Surface : System.Windows.Forms.NativeWindow, IDisposable
+    private sealed unsafe class Surface : System.Windows.Forms.NativeWindow, ISurface
     {
         private readonly TransitionPainter _painter;
         private readonly IntPtr _memory, _bitmap, _previous;
@@ -390,9 +552,12 @@ internal sealed class WallpaperTransition : IDisposable
         private bool _disposed;
 
         public Rectangle Bounds { get; }
+        public bool Composed => false;
+        public bool OnTop { get; }
 
-        public Surface(Rectangle bounds, Bitmap picture)
+        public Surface(Rectangle bounds, Bitmap picture, bool onTop)
         {
+            OnTop = onTop;
             Bounds = bounds;
             var header = new BITMAPINFOHEADER { Size = sizeof(BITMAPINFOHEADER), Width = bounds.Width, Height = -bounds.Height, Planes = 1, BitCount = 32 };
             _memory = CreateCompatibleDC(IntPtr.Zero);
@@ -407,17 +572,13 @@ internal sealed class WallpaperTransition : IDisposable
             CreateHandle(new System.Windows.Forms.CreateParams
             {
                 Caption = WindowTitle, Style = NativeMethods.WS_POPUP,
-                ExStyle = NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_LAYERED,
+                ExStyle = NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_LAYERED | (onTop ? WS_EX_TOPMOST : 0),
                 X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height
             });
             var off = 1;
             NativeMethods.DwmSetWindowAttribute(Handle, 3, ref off, sizeof(int)); // Windows' own fade.
             SetAlpha(0);
-            var desktop = DesktopWidgetWindow.FindDesktop();
-            var above = desktop == IntPtr.Zero ? IntPtr.Zero : NativeMethods.GetWindow(desktop, 3);
-            // A window covering the whole screen makes Windows treat it as a fullscreen app.
-            NativeMethods.SetWindowPos(Handle, above, bounds.X, bounds.Y, bounds.Width, bounds.Height - 1,
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+            Stack(Handle, bounds, onTop, show: true);
             Present(new Rectangle(Point.Empty, bounds.Size));
         }
 
