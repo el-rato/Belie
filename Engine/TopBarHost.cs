@@ -236,10 +236,14 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
             window.Preview = index => Preview(name, index);
             window.VolumeScrolled += step => { _readings.ChangeVolume(step); UpdateReadings(); };
             window.MuteClicked += () => { _readings.ToggleMute(); UpdateReadings(); };
+            window.ConnectionsChanged += RefreshConnections;
+            window.BluetoothClicked += async () => { await Connections.ToggleBluetoothAsync(); RefreshConnections(); };
             window.MediaCommand += SendMedia;
             window.LauncherClicked += Launch;
             window.SettingsClicked += OpenSettings;
             window.HideClicked += TurnOff;
+            // Catches up as soon as it can be seen again. Later, as this can come from within a sync.
+            window.Uncovered += () => _dispatcher.BeginInvoke(Tick);
             _windows.Add(name, window);
             window.Apply(_settings, _colors);
             window.Place(screen.Bounds);
@@ -273,6 +277,15 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
     private void Tick()
     {
         if (_disposed) return;
+        if (Resting(_windows.Values.Select(window => window.Covered)))
+        {
+            foreach (var window in _windows.Values) window.TickFocus();
+            // Window changes are still told as they happen; this only catches what was missed.
+            if (_ticks++ % 5 != 0) return;
+            _keys.Retry();
+            Sync();
+            return;
+        }
         _keys.Retry();
         Sync();
         // Without bars there is nothing to read for them, and their scripts must not run.
@@ -284,8 +297,42 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         // An island shows changes as they happen, so it is told about them sooner.
         if (_ticks++ % 2 == 0 || _settings.Shows(BarModuleKind.Island)) { UpdateReadings(); RefreshMedia(); }
         if (_ticks % 5 == 1) RefreshWeather();
+        if (_ticks % 3 == 2) RefreshConnections();
+        if (_ticks % 10 == 3 && _settings.Shows(BarModuleKind.ScreenTime))
+        {
+            var log = ScreenTimeLog.Load();
+            foreach (var window in _windows.Values) window.UpdateScreenTime(log);
+        }
         if (_ticks % 2 == 1 && _settings.Shows(BarModuleKind.Island) && _settings.IslandOnWallpaper) TellWallpaper();
         if (_settings.Shows(BarModuleKind.Island) && _settings.IslandOnNotifications) TellNotifications();
+    }
+
+    /// <summary>Whether every bar is behind a full-screen app, so a game gets the machine instead of readings nobody sees.</summary>
+    internal static bool Resting(IEnumerable<bool> covered)
+    {
+        var any = false;
+        foreach (var bar in covered) { if (!bar) return false; any = true; }
+        return any;
+    }
+
+    private void Osd() { foreach (var window in _windows.Values) window.ExpectOsd(); }
+
+    private bool _readingConnections;
+
+    /// <summary>Reads Wi-Fi, Bluetooth and the microphone for the system panel's switches.</summary>
+    private async void RefreshConnections()
+    {
+        bool network, bluetooth, mic;
+        network = bluetooth = mic = _settings.Shows(BarModuleKind.System);
+        if (_disposed || _readingConnections || !network) return;
+        _readingConnections = true;
+        try
+        {
+            var reading = await Task.Run(() => Connections.ReadAsync(network, bluetooth, mic));
+            if (!_disposed) foreach (var window in _windows.Values) window.UpdateConnections(reading);
+        }
+        catch (Exception ex) { Logger.Warn("Reading connections for the top bar failed: " + ex.Message); }
+        finally { _readingConnections = false; }
     }
 
     private readonly NotificationWatcher _notifications = new();
@@ -367,14 +414,23 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         catch (Exception ex) { Logger.Warn("The wallpaper's colors could not be read: " + ex.Message); }
     }
 
-    /// <summary>Follows the wallpaper's colors when the settings ask for it.</summary>
+    /// <summary>Follows the wallpaper's colors when the settings ask for it, or for screen time, which always wears them.</summary>
     private async void RefreshColors()
     {
-        if (_disposed || _settings.Colors != TopBarColors.Wallpaper) return;
+        if (_disposed || _settings.Colors != TopBarColors.Wallpaper && !_settings.Shows(BarModuleKind.ScreenTime)) return;
         var path = WallpaperTransition.CurrentWallpaper().Path;
         var key = File.Exists(path) ? path + "|" + File.GetLastWriteTimeUtc(path).Ticks : "";
         if (key.Length == 0 || key == _colorsKey) return;
         _colorsKey = key;
+        // A transition to this picture is playing: its handoff sweeps the colors across as the picture arrives. Setting them
+        // here first would change the whole bar at once, and leave the sweep nothing to do.
+        if (_settings.Colors == TopBarColors.Wallpaper && await Task.Run(BarColorHandoff.Read) is { } handoff
+            && string.Equals(handoff.Wallpaper, path, StringComparison.OrdinalIgnoreCase) && handoff.Displays.Length > 0
+            && DateTime.UtcNow <= handoff.StartUtc.AddMilliseconds(handoff.Displays.Max(display => display.End)))
+        {
+            TakeHandoff();
+            return;
+        }
         try
         {
             var colors = await Task.Run(() => WallpaperColors.Read(path));
@@ -409,9 +465,9 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
                 case "belie:next-wallpaper": RequestWallpaper(WallpaperAction.Next); return;
                 case "belie:previous-wallpaper": RequestWallpaper(WallpaperAction.Previous); return;
                 case "belie:settings": OpenSettings(); return;
-                case "belie:mute": _readings.ToggleMute(); UpdateReadings(); return;
-                case "belie:volume-up": _readings.ChangeVolume(2); UpdateReadings(); return;
-                case "belie:volume-down": _readings.ChangeVolume(-2); UpdateReadings(); return;
+                case "belie:mute": Osd(); _readings.ToggleMute(); UpdateReadings(); return;
+                case "belie:volume-up": Osd(); _readings.ChangeVolume(2); UpdateReadings(); return;
+                case "belie:volume-down": Osd(); _readings.ChangeVolume(-2); UpdateReadings(); return;
                 case "belie:play": SendMedia(PlaybackCommand.Toggle); return;
                 case "belie:next-track": SendMedia(PlaybackCommand.Next); return;
                 case "belie:previous-track": SendMedia(PlaybackCommand.Previous); return;

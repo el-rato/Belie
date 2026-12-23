@@ -188,7 +188,8 @@ internal static class LockScreenSystem
     /// computer is idle. With "Keys only" the screensaver is off, and Windows ignores the request then, so the lock screen
     /// is started directly instead. Windows' setting is never switched on for it: Windows refuses to switch it off again
     /// while the lock screen is up, and left on it would show the lock screen whenever the computer is idle. Started
-    /// directly, the lock screen still locks Windows on the way out when Windows is to ask for the password.
+    /// directly, the lock screen still locks Windows on the way out when Windows is to ask for the password. Rather than
+    /// start one, a lock screen already waiting (<see cref="LockScreenStandby"/>) is shown when there is one, which is instant.
     /// </summary>
     public static async Task StartScreenSaver()
     {
@@ -196,6 +197,11 @@ internal static class LockScreenSystem
         const uint GetActive = 0x0010, GetRunning = 0x0072;
         if (!GetFlag(GetActive))
         {
+            if (LockScreenStandby.TryShow())
+            {
+                Logger.Info("Showing the lock screen (screensaver off, so the waiting one shows it).");
+                return;
+            }
             Logger.Info("Showing the lock screen (screensaver off, so started directly).");
             StartDirectly();
             return;

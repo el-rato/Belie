@@ -26,8 +26,11 @@ internal sealed class WallpaperSwitcher : Window
 {
     private readonly AppSettings _settings;
     private readonly IReadOnlyList<WallpaperProfile> _profiles;
-    private readonly Action<Guid, string> _choose;
+    /// <summary>Shows a wallpaper; true when the switcher has closed, so its transition can play above the windows.</summary>
+    private readonly Action<Guid, string, bool> _choose;
     private readonly Func<WallpaperProfile, IReadOnlyList<string>> _media;
+    /// <summary>Gets the transition to the wallpaper being looked at ready, so that a pick plays at once.</summary>
+    public Action<Guid, string>? Ready { get; init; }
     private readonly Grid _root = new();
     private readonly Border _shade = new();
     private readonly Image _behind = new() { Stretch = Stretch.UniformToFill }, _behindNext = new() { Stretch = Stretch.UniformToFill, Opacity = 0 };
@@ -43,15 +46,15 @@ internal sealed class WallpaperSwitcher : Window
 
     internal SwitcherDeck Deck { get; } = new();
     internal WallpaperProfile Profile => _profile;
-    private bool CoversScreen => _settings.SwitcherBackdrop != SwitcherBackdrop.None || _settings.SwitcherLayout == SwitcherLayout.Grid;
+    private bool CoversScreen => _settings.SwitcherBackdrop != SwitcherBackdrop.None || SwitcherLook.From(_settings).Covers;
 
     public WallpaperSwitcher(AppSettings settings, IReadOnlyList<WallpaperProfile> profiles, WallpaperProfile profile,
-        Action<Guid, string> choose, System.Drawing.Rectangle screen, Func<WallpaperProfile, IReadOnlyList<string>>? media = null)
+        Action<Guid, string, bool> choose, System.Drawing.Rectangle screen, Func<WallpaperProfile, IReadOnlyList<string>>? media = null)
     {
         _settings = settings; _profiles = profiles; _profile = profile; _choose = choose; _screen = screen;
         _media = media ?? WallpaperEngine.GetProfileMedia;
         Title = "Belie wallpaper switcher";
-        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent;
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; Background = Brushes.Transparent;
         ShowInTaskbar = false; Topmost = true; UseLayoutRounding = true; Focusable = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
@@ -68,17 +71,49 @@ internal sealed class WallpaperSwitcher : Window
         Deck.Chosen += Pick;
         Deck.SelectionChanged += () => { ShowCaption(); _settle.Stop(); _settle.Start(); };
         Deck.PictureRead += path => { if (path == Deck.SelectedPath) { ShowCaption(); ShowBehind(); } };
-        _settle.Tick += (_, _) => { _settle.Stop(); ShowBehind(); };
+        _settle.Tick += (_, _) => { _settle.Stop(); ShowBehind(); if (!_closing && Deck.SelectedPath.Length > 0) Ready?.Invoke(_profile.Id, Deck.SelectedPath); };
         _shade.Background = settings.SwitcherBackdrop == SwitcherBackdrop.None ? Brushes.Transparent
             : Brush(Color.FromArgb((byte)(settings.SwitcherBackdrop == SwitcherBackdrop.Dimmed ? 170 : 70), 6, 7, 9));
         _shade.MouseLeftButtonUp += (_, _) => CloseSmoothly();
         Deck.MouseLeftButtonUp += (_, _) => CloseSmoothly(); // Cards handle their own clicks.
-        SourceInitialized += (_, _) => PlaceWindow();
+        SourceInitialized += (_, _) => { SeeThrough(); PlaceWindow(); };
+        ContentRendered += (_, _) => Cloak(false);
         // Placing it on a monitor with another scale changes its size once more.
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceWindow);
         Deactivated += (_, _) => CloseSmoothly();
         PreviewKeyDown += Pressed;
         Closed += (_, _) => { _settle.Stop(); Deck.Close(); _behind.Source = _behindNext.Source = null; };
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct Margins { public int Left, Right, Top, Bottom; }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
+
+    /// <summary>
+    /// Lets the desktop show through where nothing is drawn. A layered window would do it too, but every frame of one is
+    /// copied back from the graphics card, which at full screen keeps it well under the screen's rate; here Windows'
+    /// compositor blends it, as it does a window's glass.
+    /// </summary>
+    private void SeeThrough()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (HwndSource.FromHwnd(handle) is { CompositionTarget: { } target }) target.BackgroundColor = Colors.Transparent;
+        var all = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(handle, ref all);
+        int square = 1 /* DWMWCP_DONOTROUND */, none = unchecked((int)0xFFFFFFFE) /* DWMWA_COLOR_NONE */;
+        NativeMethods.DwmSetWindowAttribute(handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref square, sizeof(int));
+        NativeMethods.DwmSetWindowAttribute(handle, 34 /* DWMWA_BORDER_COLOR */, ref none, sizeof(int));
+        int off = 1;
+        NativeMethods.DwmSetWindowAttribute(handle, 3 /* DWMWA_TRANSITIONS_FORCEDISABLED */, ref off, sizeof(int));
+        Cloak(true); // Until its first frame is drawn, which would otherwise show as a black flash.
+    }
+
+    private void Cloak(bool hidden)
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero) return;
+        var value = hidden ? 1 : 0;
+        NativeMethods.DwmSetWindowAttribute(handle, 13 /* DWMWA_CLOAK */, ref value, sizeof(int));
     }
 
     private static SolidColorBrush Brush(Color color) { var brush = new SolidColorBrush(color); brush.Freeze(); return brush; }
@@ -120,11 +155,12 @@ internal sealed class WallpaperSwitcher : Window
         if (!CoversScreen)
         {
             // Over the bare desktop, only the strip the cards need is covered, which is quicker to draw.
-            var height = Math.Min(_screen.Height, (int)(_screen.Height * _settings.SwitcherSize * 1.25) + (int)(130 * scale));
+            var height = Math.Min(_screen.Height, (int)(_screen.Height * _settings.SwitcherSize * SwitcherLook.From(_settings).Tallness) + (int)(130 * scale));
             var top = _screen.Top + (int)((_screen.Height - height) * _settings.SwitcherPosition);
             bounds = new System.Drawing.Rectangle(_screen.Left, top, _screen.Width, height);
         }
-        else if (_settings.SwitcherLayout != SwitcherLayout.Grid)
+        else if (_settings.SwitcherLayout == SwitcherLayout.Fan) Deck.Margin = new Thickness(0);
+        else if (!SwitcherLook.From(_settings).Tiled)
         {
             var shift = (_settings.SwitcherPosition - .5) * (1 - _settings.SwitcherSize * 1.1) * _screen.Height / scale * 2;
             Deck.Margin = new Thickness(0, Math.Max(0, shift), 0, Math.Max(0, -shift));
@@ -213,11 +249,71 @@ internal sealed class WallpaperSwitcher : Window
         var profile = _profile.Id;
         if (!_settings.SwitcherStaysOpen)
         {
-            CloseSmoothly();
+            if (!Animates || !IsLoaded || Deck.Picture(path) is not { } picture || Deck.ChosenPlace(_root) is not { } start) CloseSmoothly();
+            else Zoom(picture, start);
             // The transition is skipped while something covers the desktop, which this window must not count as.
             if (_before != IntPtr.Zero && NativeMethods.IsWindow(_before)) NativeMethods.SetForegroundWindow(_before);
         }
-        _choose(profile, path);
+        _choose(profile, path, !_settings.SwitcherStaysOpen);
+    }
+
+    /// <summary>The zoom of the picked wallpaper, while it plays.</summary>
+    internal SwitcherZoom? Zooming { get; private set; }
+    internal static (int Frames, double Milliseconds, double WorstGap) LastZoom { get; private set; }
+
+    /// <summary>
+    /// Grows the picked wallpaper start its card to the whole screen while the rest fades, then closes. The switcher
+    /// is kept above the transition, which starts at once underneath, so that one hands over to the other.
+    /// </summary>
+    private void Zoom(ImageSource picture, ZoomStart start)
+    {
+        _closing = true;
+        IsHitTestVisible = false;
+        _settle.Stop();
+        var handle = new WindowInteropHelper(this).Handle;
+        if (!CoversScreen)
+        {
+            // Only a strip is covered: the window grows to the screen first, keeping the card where it was.
+            System.Windows.Point corner = _root.PointToScreen(start.Box.TopLeft), far = _root.PointToScreen(start.Box.BottomRight), pivot = _root.PointToScreen(start.Pivot);
+            Deck.Visibility = Visibility.Hidden; _caption.Visibility = Visibility.Collapsed;
+            NativeMethods.SetWindowPos(handle, NativeMethods.HwndTopmost, _screen.Left, _screen.Top, _screen.Width, _screen.Height, NativeMethods.SWP_NOACTIVATE);
+            UpdateLayout();
+            start = start with { Box = new Rect(_root.PointFromScreen(corner), _root.PointFromScreen(far)), Pivot = _root.PointFromScreen(pivot) };
+        }
+        var zoom = Zooming = new SwitcherZoom(picture, start);
+        _root.Children.Add(zoom);
+        UIElement[] rest = { _behind, _behindNext, _shade, Deck, _caption };
+        if (!start.Wedge)
+        {
+            // The cards stand still from here, so they are drawn once and only faded, rather than drawn again each frame.
+            Deck.CacheMode = new BitmapCache(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(200));
+            foreach (var part in rest) part.BeginAnimation(OpacityProperty, fade);
+        }
+        else
+        {
+            // The fan's wedges are whole pictures, and drawing them under the zoom halves its rate however they are kept;
+            // they go at once, leaving the wallpaper the transition starts from, and the opening wedge sweeps over it.
+            foreach (var part in rest) part.Visibility = Visibility.Hidden;
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double last = 0, worst = 0; var frames = 0;
+        EventHandler? frame = null;
+        frame = (_, _) =>
+        {
+            var now = clock.Elapsed.TotalMilliseconds;
+            if (frames++ > 0) worst = Math.Max(worst, now - last);
+            last = now;
+            zoom.Progress = now / SwitcherZoom.Length;
+            // The transition opens its own window above everything; this one stays over it until it has gone.
+            NativeMethods.SetWindowPos(handle, NativeMethods.HwndTopmost, 0, 0, 0, 0, NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            if (zoom.Progress < 1) return;
+            CompositionTarget.Rendering -= frame;
+            LastZoom = (frames, now, worst);
+            Close();
+        };
+        CompositionTarget.Rendering += frame;
+        Closed += (_, _) => CompositionTarget.Rendering -= frame;
     }
 
     internal void CloseSmoothly()

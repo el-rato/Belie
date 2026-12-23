@@ -351,7 +351,13 @@ internal sealed class LockScreenWindow : Window
     /// password it also locks the computer on the way out, in case Windows had not. In the opt-in mode Belie asks for the
     /// password itself, and Windows locks only when Belie hands over to it.
     /// </summary>
-    public static void RunScreenSaver(System.Windows.Application app)
+    public static void RunScreenSaver(System.Windows.Application app, IReadOnlyList<string> args)
+    {
+        if (LockScreenStandby.TryReadParent(args, out var parent)) Wait(app, parent);
+        else Show(app);
+    }
+
+    private static void Show(System.Windows.Application app)
     {
         var store = LockScreenStore.Default;
         var settings = store.Load();
@@ -362,11 +368,106 @@ internal sealed class LockScreenWindow : Window
         var secure = settings.Enabled && Coordination.LockScreenService.Secure(settings);
         var asks = settings.Enabled && Coordination.LockScreenService.AsksPassword(settings);
         Logger.Info($"Lock screen shown as the screensaver ({(asks ? "asks for the password" : secure ? "Windows locks after it" : "no lock")}).");
-        ShowAll(settings, state, secure, handOver =>
+        LockTiming.Mark("settings");
+        var windows = ShowAll(settings, state, secure, handOver =>
         {
             if (secure || handOver) LockScreenSystem.Lock();
             app.Shutdown();
         }, asks);
+        LockTiming.Mark("shown");
+        if (windows.FirstOrDefault() is LockScreenWindow first)
+        {
+            first.ContentRendered += (_, _) => LockTiming.Mark("first frame");
+            if (first.Content is Grid { Children.Count: > 0 } layers && layers.Children[0] is LockScreenView view)
+                _ = view.Ready.ContinueWith(_ => LockTiming.Done("background"), TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
+    /// <summary>Held for as long as this process is the one waiting lock screen.</summary>
+    private static Mutex? _waiting;
+
+    /// <summary>
+    /// Started ahead of time by the app (see <see cref="LockScreenStandby"/>): gets everything the lock screen needs
+    /// loaded and its code run once, out of sight, then waits for the signal and shows it at once. It ends without showing
+    /// anything when the app ends, and once shown it is like any other lock screen.
+    /// </summary>
+    private static void Wait(System.Windows.Application app, int parent)
+    {
+        _waiting = LocalIpc.Mutex(true, LockScreenStandby.MutexName, out var first);
+        System.Diagnostics.Process? owner = null;
+        try { owner = System.Diagnostics.Process.GetProcessById(parent); }
+        catch (ArgumentException) { first = false; }
+        // Another one is already waiting, or the app is gone: an exit the app counts as a failure, so it does not start this again and again.
+        if (!first || owner == null) { _waiting.Dispose(); _waiting = null; app.Shutdown(2); return; }
+        var self = System.Diagnostics.Process.GetCurrentProcess();
+        // Getting ready is no hurry: whatever the person is doing comes first.
+        try { self.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal; } catch (Exception) { }
+        var dispatcher = app.Dispatcher;
+        var shown = false;
+        _ = owner.WaitForExitAsync().ContinueWith(_ => dispatcher.BeginInvoke(() => { if (!shown) app.Shutdown(); }), TaskScheduler.Default);
+        dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, async () =>
+        {
+            await WarmAsync();
+            LockTiming.Done("warm");
+            MemoryTrim.GiveBackNow();
+            if (owner.HasExited) { app.Shutdown(); return; }
+            // Waiting takes no time at all, so from here it runs as anything else does: held back at low priority, it
+            // could wait behind whatever else is busy when the keys are pressed.
+            try { self.PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal; } catch (Exception) { }
+            var show = LocalIpc.Event(EventResetMode.AutoReset, LockScreenStandby.ShowEventName);
+            // A thread of its own does nothing but wait, and is first in line when the signal comes.
+            var waiter = new Thread(() =>
+            {
+                try { show.WaitOne(); } catch (ObjectDisposedException) { return; }
+                var woke = System.Diagnostics.Stopwatch.GetTimestamp();
+                var wokeAt = DateTime.Now;
+                dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, () =>
+                {
+                    if (shown) return;
+                    shown = true;
+                    LockTiming.StartAt(woke, $"standby, signal seen {wokeAt:HH:mm:ss.fff}");
+                    LockTiming.Mark("ui thread");
+                    Show(app);
+                    // Only now: a second press in the meantime finds it still there and does nothing, rather than start another.
+                    show.Dispose();
+                });
+            }) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "Lock screen signal" };
+            waiter.Start();
+            Logger.Info("Lock screen ready and waiting for its keys.");
+            // What getting ready touched comes back in bit by bit; once it has settled it is given back again.
+            var settled = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+            settled.Tick += (_, _) => { settled.Stop(); if (!shown) MemoryTrim.GiveBackNow(); };
+            settled.Start();
+        });
+    }
+
+    /// <summary>
+    /// Lays out and draws the lock screen once in a window off every screen, so the code that does it is compiled before
+    /// it is needed. That is most of the time a lock screen takes to come up the first time in a process.
+    /// </summary>
+    private static async Task WarmAsync()
+    {
+        try
+        {
+            var store = LockScreenStore.Default;
+            var settings = store.Load();
+            // Moving, as it will be shown, so the code of its animations is ready too; but a video is not started for this.
+            if (settings.Background == LockBackground.Live) settings.Background = LockBackground.Blurred;
+            var bounds = (WinForms.Screen.PrimaryScreen ?? WinForms.Screen.AllScreens[0]).Bounds;
+            var view = new LockScreenView(settings, store.LoadState(), live: true, secure: false, Coordination.LockScreenService.AsksPassword(settings));
+            var window = new Window
+            {
+                WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -32000, Top = -32000, Width = bounds.Width, Height = bounds.Height,
+                Title = "Belie lock screen (getting ready)", Content = view
+            };
+            window.Show();
+            await Task.WhenAny(view.Ready, Task.Delay(5000));
+            window.Close();
+        }
+        catch (Exception ex) { Logger.Warn("Getting the lock screen ready failed: " + ex.Message); }
+        // The picture is drawn again when shown, since the wallpaper may change before then; until then it would only take memory.
+        LockScreenView.ForgetDrawn();
     }
 }
 

@@ -16,10 +16,62 @@ public enum WallpaperTransitionStyle
     Dissolve,
     Fade,
     /// <summary>A different one each time.</summary>
-    Random
+    Random,
+    // Added after Random so that settings saved as numbers keep their meaning.
+    /// <summary>Dots on a grid grow until they touch.</summary>
+    PolkaDots,
+    /// <summary>Cloudy noise; the thin parts clear first.</summary>
+    Clouds,
+    /// <summary>The screen breaks into shards that change one by one.</summary>
+    Shatter,
+    /// <summary>Spiky splashes and droplets of the new picture.</summary>
+    InkSplash,
+    /// <summary>Diagonal strokes one way, then the other, that thicken.</summary>
+    Crosshatch,
+    /// <summary>Where the two pictures already look alike changes first.</summary>
+    ColorMatch,
+    /// <summary>Breaks into blocks, swaps, and sharpens again.</summary>
+    Pixelate,
+    /// <summary>Fades to a color, then to the new picture.</summary>
+    FadeThrough,
+    // Drawn by the graphics card. Without one they give way to a fade.
+    Crosswarp, Morph, ZoomBlur, HeatMelt, Smoke, SoftWarp, Plasma, Ripple, Push,
+    Glitch, ChromaticBloom, MosaicTumble, FlyingShards, PixelWave,
+    SandBloom, SandMaelstrom, SandMurmuration, SandDonut, SandGlobe, SandHelix, SandGalaxy, SandMobius, SandTornado,
+    PhotoCutout, CropRelay, PaperHeart, SpinningSlats, SunlitArcade, Layers, Sketchbook, SandDrift, InkAndTilt, GrainSweep, Blueprint
+    // Shrink, Wave, Dissolve, PolkaDots, Clouds, Shatter, Crosshatch, Sketchbook and the Sand shapes other than SandDrift are retired:
+    // they stay only so older settings still read, and Retired.Kept turns them into the nearest that is left.
 }
 
-public enum SwitcherLayout { Slanted, Carousel, Filmstrip, Grid }
+/// <summary>Layouts no longer offered are Slanted, Hand, Collection, Geometric and Wall; they stay only so older settings still read.</summary>
+public enum SwitcherLayout { Slanted, Carousel, Filmstrip, Grid, Depth, Hand, Collection, Geometric, Wall, Sandy, Fan, Slices }
+
+/// <summary>What the transitions and layouts that were taken out became.</summary>
+internal static class Retired
+{
+    public static WallpaperTransitionStyle Kept(WallpaperTransitionStyle style) => style switch
+    {
+        WallpaperTransitionStyle.Shrink or WallpaperTransitionStyle.PolkaDots => WallpaperTransitionStyle.Grow,
+        WallpaperTransitionStyle.Wave or WallpaperTransitionStyle.Crosshatch => WallpaperTransitionStyle.Wipe,
+        WallpaperTransitionStyle.Dissolve => WallpaperTransitionStyle.Colonies,
+        WallpaperTransitionStyle.Clouds => WallpaperTransitionStyle.Smoke,
+        WallpaperTransitionStyle.Shatter => WallpaperTransitionStyle.FlyingShards,
+        WallpaperTransitionStyle.Sketchbook => WallpaperTransitionStyle.Layers,
+        WallpaperTransitionStyle.SandBloom or WallpaperTransitionStyle.SandMaelstrom or WallpaperTransitionStyle.SandMurmuration or WallpaperTransitionStyle.SandDonut
+            or WallpaperTransitionStyle.SandGlobe or WallpaperTransitionStyle.SandHelix or WallpaperTransitionStyle.SandGalaxy or WallpaperTransitionStyle.SandMobius
+            or WallpaperTransitionStyle.SandTornado => WallpaperTransitionStyle.SandDrift,
+        _ => style
+    };
+
+    public static SwitcherLayout Kept(SwitcherLayout layout) => layout switch
+    {
+        SwitcherLayout.Slanted => SwitcherLayout.Slices,
+        SwitcherLayout.Hand => SwitcherLayout.Fan,
+        SwitcherLayout.Collection => SwitcherLayout.Depth,
+        SwitcherLayout.Geometric or SwitcherLayout.Wall => SwitcherLayout.Grid,
+        _ => layout
+    };
+}
 /// <summary>What is behind the cards.</summary>
 public enum SwitcherBackdrop { None, Dimmed, Preview, Blurred }
 
@@ -49,9 +101,30 @@ public class AppSettings
 
     internal TransitionOptions Transition => new(WallpaperTransition, TransitionSeconds, TransitionCell, TransitionGlow, TransitionGlowColor, TransitionGlowLength, TransitionAngle, TransitionDim);
 
+    /// <summary>Several transitions, one picked at random each time; empty plays <see cref="WallpaperTransition"/> alone.</summary>
+    public List<WallpaperTransitionStyle> TransitionSet { get; set; } = new();
+    /// <summary>The transitions a profile keeps to itself; a profile not here plays the ones above.</summary>
+    public Dictionary<Guid, List<WallpaperTransitionStyle>> ProfileTransitions { get; set; } = new();
+
+    /// <summary>Every transition that may play, for any profile.</summary>
+    internal IEnumerable<WallpaperTransitionStyle> AllTransitions() =>
+        new[] { WallpaperTransition }.Concat(TransitionSet).Concat(ProfileTransitions.Values.SelectMany(set => set)).Distinct();
+
+    /// <summary>The transitions a profile picks from: its own, or else everyone's.</summary>
+    internal IReadOnlyList<WallpaperTransitionStyle> TransitionsFor(Guid profile) =>
+        ProfileTransitions.TryGetValue(profile, out var own) && own.Count > 0 ? own
+        : TransitionSet.Count > 0 ? TransitionSet : new[] { WallpaperTransition };
+
+    /// <summary>The next transition for a profile, one of its set at random.</summary>
+    internal TransitionOptions TransitionFor(Guid profile, Random random)
+    {
+        var styles = TransitionsFor(profile);
+        return Transition with { Style = styles[random.Next(styles.Count)] };
+    }
+
     /// <summary>The wallpaper last picked by hand in each profile, which it opens with.</summary>
     public Dictionary<Guid, string> ChosenWallpapers { get; set; } = new();
-    public SwitcherLayout SwitcherLayout { get; set; }
+    public SwitcherLayout SwitcherLayout { get; set; } = SwitcherLayout.Fan;
     public SwitcherBackdrop SwitcherBackdrop { get; set; }
     /// <summary>The height of the wallpapers, as a share of the screen's.</summary>
     public double SwitcherSize { get; set; } = .37;

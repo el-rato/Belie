@@ -233,6 +233,22 @@ public class LockScreenTests
         Assert.Equal(expected, LockScreenSystem.ReadRequest(args).ToString());
     }
 
+    [Theory]
+    [InlineData("/s --standby 1234", 1234)]
+    [InlineData("/S --STANDBY 42", 42)]
+    [InlineData("/s", 0)]
+    [InlineData("/s --standby", 0)]
+    [InlineData("/s --standby nope", 0)]
+    [InlineData("/s --standby -5", 0)]
+    public void A_waiting_lock_screen_is_told_which_app_it_waits_for(string argument, int expected)
+    {
+        var found = LockScreenStandby.TryReadParent(argument.Split(' '), out var parent);
+        Assert.Equal(expected > 0, found);
+        if (found) Assert.Equal(expected, parent);
+        // Still shown as the screensaver, which is what it is.
+        Assert.Equal(LockScreenSystem.ScreenSaverRequest.Show, LockScreenSystem.ReadRequest(argument.Split(' ')));
+    }
+
     [Fact]
     public void Turning_it_on_and_off_gives_Windows_back_its_own_screensaver_settings()
     {

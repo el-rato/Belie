@@ -539,6 +539,18 @@ internal sealed class DesktopWidgetWindow : Window
         return parent == IntPtr.Zero ? NativeMethods.GetShellWindow() : GetAncestor(parent, 2);
     }
 
+    /// <summary>
+    /// Stops the widget while a full-screen app covers its monitor. What it shows runs only while visible, so hiding that also
+    /// stops its clocks, its music and its listening to the sound.
+    /// </summary>
+    internal bool Rest(System.Drawing.Rectangle? covered)
+    {
+        var resting = covered is { } screen && _handle != IntPtr.Zero && NativeMethods.GetWindowRect(_handle, out var rect)
+            && screen.Contains((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+        _card.Visibility = resting ? Visibility.Hidden : Visibility.Visible;
+        return resting;
+    }
+
     public void EnsureDesktop()
     {
         if (_handle == IntPtr.Zero || !IsWindow(_handle)) return;

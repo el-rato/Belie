@@ -2076,6 +2076,8 @@ internal sealed class LockScreenView : Grid
             ShowPlaying(playing.IsPlaying);
             _musicCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
+        // Closed while it was reading: there is nothing left to show it on.
+        catch (ObjectDisposedException) { }
         catch (Exception ex) { Logger.Warn("The lock screen could not read what is playing: " + ex.Message); }
     }
 
@@ -2190,6 +2192,9 @@ internal sealed class LockScreenView : Grid
     private double Dpi() => PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1;
 
     private static readonly List<(string Key, BitmapSource Picture)> Drawn = new();
+
+    /// <summary>Lets go of the drawn backgrounds kept for the next screen.</summary>
+    internal static void ForgetDrawn() { lock (Drawn) Drawn.Clear(); }
 
     /// <summary>
     /// The settings page shows the screen several times at once, every style over the same background, so a drawn

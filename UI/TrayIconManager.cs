@@ -49,6 +49,8 @@ internal sealed class TrayIconManager : IDisposable
     public void ShowUpdateAvailable() => _icon.ShowBalloonTip(8000, "Belie update available",
         "Open Belie to download the update and restart.", WinForms.ToolTipIcon.Info);
 
+    public void Tell(string title, string text) => _icon.ShowBalloonTip(8000, title, text, WinForms.ToolTipIcon.Info);
+
     private void RebuildMenu()
     {
         var snap = _snapshot();

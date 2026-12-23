@@ -93,7 +93,8 @@ internal partial class MainWindow
     {
         if (!TryLeaveWidgetDraft()) return;
         var page = TransitionsPane.Content as TransitionsPage;
-        if (page == null) TransitionsPane.Content = new TransitionsPage(_settingsStore, _settings, PreviewPictures, () => _coordinator.Profiles.SelectMany(WallpaperEngine.GetProfileMedia).ToArray());
+        if (page == null) TransitionsPane.Content = new TransitionsPage(_settingsStore, _settings, PreviewPictures, () => _coordinator.Profiles.SelectMany(WallpaperEngine.GetProfileMedia).ToArray(),
+            () => _coordinator.Profiles.Select(profile => (profile.Id, profile.Name)).ToArray());
         else page.Reload();
         ShowPane(TransitionsPane, TransitionsNavButton, "/  Transitions");
     }

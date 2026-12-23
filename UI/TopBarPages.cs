@@ -72,7 +72,12 @@ internal sealed partial class TopBarPage : BarSettingsPage
         (BarModuleKind.Island, "Pulse", "Clock and music that pop out when something happens"), (BarModuleKind.Wallpaper, "Wallpaper", "Opens the switcher; scroll to go through wallpapers"),
         (BarModuleKind.Text, "Text", "Your own words or symbol"), (BarModuleKind.Launcher, "Launcher", "Opens an app, file or address"),
         (BarModuleKind.Script, "Script", "Shows what a command of yours writes"), (BarModuleKind.Separator, "Separator", "A line or symbol between modules"),
-        (BarModuleKind.Team, "Team", "Your creature team's leader; click for the team")
+        (BarModuleKind.Team, "Team", "Your creature team's leader; click for the team"),
+        (BarModuleKind.ScreenTime, "Screen time", "Today's time at the computer; click for apps and heatmaps"),
+        (BarModuleKind.KeepAwake, "Keep awake", "Click to stop the computer and screen sleeping"),
+        (BarModuleKind.Keyboard, "Keyboard", "The keyboard layout; click for the next one"),
+        (BarModuleKind.Focus, "Focus timer", "Click to focus for a while; scroll to change how long"),
+        (BarModuleKind.System, "System", "Volume, brightness, Wi-Fi, Bluetooth, microphone and power; scroll for volume")
     };
 
     private static readonly (string Name, string Left, string Center, string Right)[] Sets =
@@ -249,6 +254,26 @@ internal sealed partial class TopBarPage : BarSettingsPage
         weatherNow.Loaded += (_, _) => CheckWeather();
         Hint("Only while weather is shown, Belie sends open-meteo.com the place you chose or, for where you are, your position from Windows rounded to about a kilometre.");
 
+        Tab("Screen time");
+        Hint("Like a phone's digital wellbeing: Belie counts the app in front, once a second, while you use the computer and the Screen time module is on the bar. Time away from the keys and mouse for 3 minutes, and the lock screen, do not count. Only app names and seconds are kept, on this computer.");
+        Button addTime = null!;
+        addTime = Press("Add Screen time to the bar", "TopBarAddScreenTime", () => { AddModule(BarModuleKind.ScreenTime, 2); addTime.Visibility = Visibility.Collapsed; });
+        addTime.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+        addTime.Visibility = settings.Shows(BarModuleKind.ScreenTime) ? Visibility.Collapsed : Visibility.Visible;
+        Add(addTime);
+        Pick("Show as", "TopBarScreenTimeStyle", new[] { new Choice<ScreenTimeStyle>(ScreenTimeStyle.Line, "Time with a line under it"), new(ScreenTimeStyle.Ring, "Time with a ring"),
+            new(ScreenTimeStyle.Text, "Time only") }, settings.ScreenTimeStyle, (to, value) => to.ScreenTimeStyle = value);
+        Slide("Daily limit", "TopBarScreenTimeLimit", 0, 12 * 60, 15, settings.ScreenTimeLimit, " min", (to, value) => to.ScreenTimeLimit = (int)Math.Round(value), zero: "None");
+        Hint("With a limit, the line turns yellow near it and red past it, and Belie tells you once when you reach it. Without one, the line fills as today nears half again your usual day, or 8 hours until Belie knows your usual day. Screen time wears the wallpaper's accent color.");
+        var forget = Press("Forget all screen time", "TopBarForgetScreenTime", () =>
+        {
+            if (System.Windows.MessageBox.Show("Forget every day of screen time Belie has counted? This cannot be undone.", "Screen time",
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            try { ScreenTimeTracker.ForgetAll(); } catch (Exception ex) { Logger.Warn("Screen time could not be forgotten: " + ex.Message); }
+        });
+        forget.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+        Add(forget);
+
         Tab("Pulse");
         if (!settings.Shows(BarModuleKind.Island)) Hint("Add Pulse to the bar to see these.");
         ShapePicker(settings.IslandShape);
@@ -351,6 +376,11 @@ internal sealed partial class TopBarPage : BarSettingsPage
     private void OpenAddMenu(Button button, int part)
     {
         var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        // In two columns, so every module fits on the screen at once.
+        var columns = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.UniformGrid));
+        columns.SetValue(System.Windows.Controls.Primitives.UniformGrid.ColumnsProperty, 2);
+        menu.ItemsPanel = new ItemsPanelTemplate(columns);
+        menu.MinWidth = 420;
         foreach (var item in Available())
         {
             var entry = new System.Windows.Controls.MenuItem { Header = item.Name, ToolTip = item.About };

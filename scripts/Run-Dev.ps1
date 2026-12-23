@@ -76,6 +76,10 @@ if (-not $NoBuild -or -not (Test-Path (Join-Path $app 'Belie.exe'))) {
     $branch = (git -C $repo branch --show-current)
     $commit = (git -C $repo rev-parse --short HEAD)
     Write-Host "Building '$branch' ($commit) into $app ..."
+    # Publish into an empty folder: publishing over an old build can leave its Belie.deps.json
+    # behind, and then .NET cannot find newly added packages (the transition broke that way).
+    if (Get-BelieProcesses $app) { throw 'The dev build is still running. Quit it from its tray icon first.' }
+    if (Test-Path $app) { Remove-Item $app -Recurse -Force }
     dotnet publish (Join-Path $repo 'WallpaperProfiles.csproj') -c Release -o $app --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 }

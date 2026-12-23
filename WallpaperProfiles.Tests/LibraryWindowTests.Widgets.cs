@@ -222,8 +222,9 @@ public sealed partial class LibraryWindowTests
         var glassWidget = new DesktopWidgetWindow(Assert.Single(store.Load().Widgets), store);
         RenderWorkspace(glassWidget, "canvas-glass", 350, 230);
         glassWidget.Close();
+        System.Drawing.Rectangle? game = null;
         using (var host = new WallpaperProfiles.Engine.DesktopCanvasHost(store.FilePath,
-            saved => new DesktopWidgetWindow(saved, store) { Opacity = 0 }))
+            saved => new DesktopWidgetWindow(saved, store) { Opacity = 0 }, gameScreen: () => game))
         {
             var windows = (Dictionary<Guid, DesktopWidgetWindow>)typeof(WallpaperProfiles.Engine.DesktopCanvasHost)
                 .GetField("_windows", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!;
@@ -248,6 +249,16 @@ public sealed partial class LibraryWindowTests
             var chillWidget = new DesktopWidget { ProfileId = chillId, Content = "Chill only" };
             store.Update(canvas => { canvas.ActiveProfileId = studyId; canvas.Widgets.Add(studyWidget); canvas.Widgets.Add(chillWidget); });
             AwaitUpdate(() => windows.Count == 2 && windows.ContainsKey(generalId) && windows.ContainsKey(studyWidget.Id));
+            // A game on their screen rests the widgets, one on another screen does not, and leaving it wakes them.
+            bool Shown() => windows.Values.All(window => ((UIElement)window.Content).Visibility == Visibility.Visible);
+            Assert.False(host.Rest()); Assert.True(Shown());
+            var desktop = System.Windows.Forms.SystemInformation.VirtualScreen; desktop.Inflate(4000, 4000);
+            game = desktop;
+            Assert.True(host.Rest());
+            Assert.All(windows.Values, window => Assert.Equal(Visibility.Hidden, ((UIElement)window.Content).Visibility));
+            game = new System.Drawing.Rectangle(desktop.Right + 100, 0, 1920, 1080);
+            Assert.False(host.Rest()); Assert.True(Shown());
+            game = null;
             store.Update(canvas => canvas.ActiveProfileId = chillId);
             AwaitUpdate(() => windows.Count == 2 && windows.ContainsKey(generalId) && windows.ContainsKey(chillWidget.Id));
             store.Update(canvas => { canvas.ActiveProfileId = null; canvas.Widgets.First(widget => widget.Id == generalId).ProfileId = studyId; });

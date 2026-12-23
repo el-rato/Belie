@@ -33,6 +33,17 @@ public sealed class TopBarFullscreenTests
     public void AMaximizedWindowUnderTheBarIsNot()
         => Assert.False(TopBarWindow.IsFullscreenApp("Notepad", new Rectangle(0, 40, 1920, 1000), Screen));
 
+    [Fact]
+    public void TheBarRestsOnlyWhenEveryScreenIsCovered()
+    {
+        Assert.True(WallpaperProfiles.Engine.TopBarHost.Resting(new[] { true }));
+        Assert.True(WallpaperProfiles.Engine.TopBarHost.Resting(new[] { true, true }));
+        // A bar on the other monitor can still be read.
+        Assert.False(WallpaperProfiles.Engine.TopBarHost.Resting(new[] { true, false }));
+        // With no bars there may still be workspaces to look after.
+        Assert.False(WallpaperProfiles.Engine.TopBarHost.Resting(Array.Empty<bool>()));
+    }
+
     private static readonly Rectangle Strip = new(0, 0, 1920, 40);
     private static TopBarWindow.ScreenWindow App(string name, Rectangle bounds, bool topmost = false, bool front = false) => new(name, bounds, topmost, front);
 

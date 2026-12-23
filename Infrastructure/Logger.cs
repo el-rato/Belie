@@ -33,6 +33,8 @@ internal static class Logger
 
     private static void Write(string level, string message)
     {
+        // Before Init there is nowhere to write: without this, a test or tool that never set a folder leaves logs in the current one.
+        if (_dir.Length == 0) return;
         try
         {
             lock (Gate)

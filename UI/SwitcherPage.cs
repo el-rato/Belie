@@ -66,8 +66,12 @@ internal sealed class SwitcherPage : SettingsPage<AppSettings>
         var frame = new Border { Child = _deck, CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 4, 0, 12), ClipToBounds = true };
         frame.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         Add(frame);
-        var layout = Pick("Layout", "SwitcherLayout", new[] { new Choice<SwitcherLayout>(SwitcherLayout.Slanted, "Slanted, one large"), new(SwitcherLayout.Carousel, "Carousel"),
-            new(SwitcherLayout.Filmstrip, "Filmstrip"), new(SwitcherLayout.Grid, "Grid") }, settings.SwitcherLayout, (to, value) => to.SwitcherLayout = value);
+        var layout = Pick("Layout", "SwitcherLayout", new[]
+        {
+            new Choice<SwitcherLayout>(SwitcherLayout.Fan, "Fan, the whole screen"), new(SwitcherLayout.Slices, "Slices, one opens wide"),
+            new(SwitcherLayout.Carousel, "Carousel"), new(SwitcherLayout.Filmstrip, "Filmstrip"), new(SwitcherLayout.Depth, "Depth, cards going back"),
+            new(SwitcherLayout.Sandy, "Sandy, one large over a strip"), new(SwitcherLayout.Grid, "Grid")
+        }, settings.SwitcherLayout, (to, value) => to.SwitcherLayout = value);
         Pick("Behind the cards", "SwitcherBackdrop", new[] { new Choice<SwitcherBackdrop>(SwitcherBackdrop.None, "Your desktop"), new(SwitcherBackdrop.Dimmed, "Your desktop, dimmed"),
             new(SwitcherBackdrop.Preview, "The wallpaper, full size"), new(SwitcherBackdrop.Blurred, "The wallpaper, blurred") }, settings.SwitcherBackdrop, (to, value) => to.SwitcherBackdrop = value);
         var size = Slide("Size", "SwitcherSize", 12, 70, 1, Math.Round(settings.SwitcherSize * 100), "%", (to, value) => to.SwitcherSize = value / 100);
@@ -78,6 +82,7 @@ internal sealed class SwitcherPage : SettingsPage<AppSettings>
         Folded("Cards", "SwitcherCardsFold", () =>
         {
             slant = Slide("Slant", "SwitcherSlant", -35, 35, 1, settings.SwitcherSlant, "°", (to, value) => to.SwitcherSlant = value);
+            Hint("Fan, Slices and Grid stay upright.");
             sides = Slide("Cards on each side", "SwitcherSides", 1, 5, 1, settings.SwitcherSides, "", (to, value) => to.SwitcherSides = (int)Math.Round(value));
             spacing = Slide("Space between", "SwitcherSpacing", -40, 80, 1, settings.SwitcherSpacing, " px", (to, value) => to.SwitcherSpacing = value);
             radius = Slide("Roundness", "SwitcherRadius", 0, 60, 1, settings.SwitcherRadius, " px", (to, value) => to.SwitcherRadius = value);

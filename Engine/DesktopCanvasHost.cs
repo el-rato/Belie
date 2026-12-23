@@ -17,13 +17,18 @@ internal sealed class DesktopCanvasHost : IDisposable
     private readonly Dictionary<Guid, DesktopWidgetWindow> _windows = new();
     private readonly Func<DesktopWidget, DesktopWidgetWindow> _createWindow;
     private readonly Action _exit;
+    private readonly Func<System.Drawing.Rectangle?> _gameScreen;
+    private readonly NativeMethods.WinEventProc _frontChanged;
+    private readonly IntPtr _frontHook;
     private bool _disposed;
     private readonly HashSet<Guid> _linksRefreshing = new();
     private readonly Dictionary<Guid, DateTimeOffset> _linkAttempts = new();
     private readonly Dictionary<Guid, string> _linkSources = new();
 
-    public DesktopCanvasHost(string file, Func<DesktopWidget, DesktopWidgetWindow>? createWindow = null, Action? exit = null)
+    public DesktopCanvasHost(string file, Func<DesktopWidget, DesktopWidgetWindow>? createWindow = null, Action? exit = null,
+        Func<System.Drawing.Rectangle?>? gameScreen = null)
     {
+        _gameScreen = gameScreen ?? GameGuard.GameScreen;
         _exit = exit ?? System.Windows.Application.Current.Shutdown;
         _store = new DesktopCanvasStore(file);
         _mutex = LocalIpc.Mutex(true, DesktopCanvasProcess.MutexName(file), out var first);
@@ -37,9 +42,22 @@ internal sealed class DesktopCanvasHost : IDisposable
             if (!dispatcher.HasShutdownStarted) dispatcher.BeginInvoke(Refresh);
         }, null, Timeout.Infinite, executeOnlyOnce: false);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => Refresh();
+        _timer.Tick += (_, _) => { if (_stop.WaitOne(0)) _exit(); else if (!Rest()) Refresh(); };
         _timer.Start();
+        // Leaving a game brings the widgets back at once rather than at the next tick.
+        _frontChanged = (_, _, _, _, _, _, _) => { if (!_disposed) Rest(); };
+        _frontHook = NativeMethods.SetWinEventHook(0x3, 0x3, IntPtr.Zero, _frontChanged, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND
         System.Windows.Application.Current.Dispatcher.BeginInvoke(Refresh);
+    }
+
+    /// <summary>Rests the widgets behind a full-screen app. True when that is all of them, so there is nothing to refresh.</summary>
+    internal bool Rest()
+    {
+        if (_disposed) return false;
+        var covered = _gameScreen();
+        var all = _windows.Count > 0;
+        foreach (var window in _windows.Values) all &= window.Rest(covered);
+        return all;
     }
 
     private void Refresh()
@@ -98,6 +116,8 @@ internal sealed class DesktopCanvasHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         _timer.Stop();
+        if (_frontHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_frontHook);
+        GC.KeepAlive(_frontChanged);
         _changeWait.Unregister(null);
         _changed.Dispose();
         foreach (var window in _windows.Values.ToArray()) window.Close();

@@ -47,10 +47,9 @@ behind your desktop icons — a real animated desktop, just like the popular liv
 - **Controls:** the **Fit mode** applies to video too (Fill = cover, Fit = letterboxed,
   Stretch = distort). **Mute live video audio** (Advanced section) keeps videos silent —
   untick it for sound.
-- **Keep desktop icons visible** (Advanced section): on Windows 11 24H2+ the smooth overlay
-  covers the desktop icons (see below). Tick this to play the video as the **real desktop
-  wallpaper** instead — icons and taskbar stay fully visible and normal, at a reduced
-  update rate (~4 fps). Untick it for the smooth full-frame-rate overlay.
+- **Keep icons visible** (Advanced section): only needed if a live wallpaper covers your desktop
+  icons (see below). It plays the video as the **real desktop wallpaper** instead, at a reduced
+  update rate (~4 fps). Leave it off for smooth playback.
 - **Everything works together:** video profiles honor schedules, event triggers, manual
   switches, and the tray menu exactly like image profiles. Switching to an image profile
   (or pausing/deleting) stops the video and returns you to the static wallpaper.
@@ -59,18 +58,17 @@ behind your desktop icons — a real animated desktop, just like the popular liv
   (a hidden copy of Belie running `--live-host`), so your animated wallpaper **keeps playing
   after the app is gone**. The moment you start Belie again or switch profiles, the helper
   steps aside and the app takes over.
-- **Notes:** 4K videos use noticeable CPU/GPU; 1080p is a comfortable sweet spot. The video
+- **Played by the graphics card:** videos are decoded and drawn by the graphics card at their own
+  frame rate, and pause while a window covers the desktop. If the graphics card cannot play a
+  video, Belie plays it on the processor, at a lower frame rate. The log says which one is used.
+- **Notes:** 1080p is a comfortable sweet spot; 4K videos take more of the graphics card. The video
   plays only while *something* is alive: the app itself, or its detached helper after you
   exit. Videos inside *folders* are ignored by slideshows — select a video file directly.
-- **Windows 11 24H2+ rendering mode:** newer Windows builds no longer allow apps to draw
-  between the wallpaper and the desktop icons, so on those builds the live wallpaper runs as
-  a click-through overlay above the desktop: the video is fully visible and interactive
-  elements pass through, but the desktop icons are covered while a live profile is active
-  (they come back the moment you switch to an image profile) — the window is also kept one
-  pixel short of the screen so Windows doesn't mistake it for a fullscreen app and hide the
-  taskbar. On Windows 10 and earlier Windows 11 builds the classic behind-the-icons mode is
-  used automatically. Use the **Keep desktop icons visible** option if you prefer icons over
-  smoothness.
+- **Windows 11 24H2 and later:** these builds arrange the desktop differently, and Belie places the
+  video between the icons and Windows' own wallpaper, so the icons stay visible and clickable. If
+  the desktop is not arranged as expected, the video runs as a click-through overlay above it
+  instead, which covers the icons while a live profile is active. Turn on **Keep icons visible**
+  if that happens on your PC. The log says which way was used.
 
 ### Free live wallpapers — no Wallpaper Engine needed
 This app's live wallpaper engine replaces what most people use Wallpaper Engine for, at no cost:
@@ -165,6 +163,7 @@ C:\Users\YOURNAME\AppData\Roaming\Belie\
 - `cache\` — the staged copy of the currently applied wallpaper (kept short-lived and small;
   safe to clear while the app is closed).
 - `topbar.json`, `topbar.css` — the top bar and workspaces, and the bar's stylesheet.
+- `wellbeing\` — screen time: app names and seconds for each day, kept only while the module is on the bar.
 - `logs\` — rolling log files (old ones deleted after 14 days).
 
 **To uninstall:** uncheck "Start with Windows", close the app (tray → Exit), then uninstall

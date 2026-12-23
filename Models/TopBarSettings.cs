@@ -15,8 +15,27 @@ internal enum IslandShape { Island, Notch }
 internal enum BarModuleKind
 {
     Workspaces, Title, Clock, Date, Media, Visualizer, Cpu, Memory, Disk, Network, Volume, Battery, Uptime, Weather, Text, Launcher,
-    Island, Wallpaper, Script, Separator, Team
+    Island, Wallpaper, Script, Separator, Team,
+    /// <summary>Today's screen time; click for the week, the apps and heatmaps.</summary>
+    ScreenTime,
+    /// <summary>Keeps the computer and screen awake while on.</summary>
+    KeepAwake,
+    /// <summary>The keyboard layout of the window in front; click for the next one.</summary>
+    Keyboard,
+    /// <summary>Retired: the system panel's Wi-Fi switch took it over. Kept so older settings still read.</summary>
+    Wifi,
+    /// <summary>Retired: the system panel's Microphone switch took it over.</summary>
+    Microphone,
+    /// <summary>Retired: the system panel's Bluetooth switch took it over.</summary>
+    Bluetooth,
+    /// <summary>A focus timer: click to start, scroll to change its length.</summary>
+    Focus,
+    /// <summary>Opens the system panel: volume, brightness, quick switches and power.</summary>
+    System
 }
+
+/// <summary>How the screen time module shows today against the limit, or against the usual day.</summary>
+internal enum ScreenTimeStyle { Line, Ring, Text }
 
 /// <summary>
 /// The exact built-in actions a module may trigger without a shell, and the single source of truth for what
@@ -87,6 +106,9 @@ internal sealed class BarModule
         .Where(command => command.Length > 0 && !BarActions.IsBuiltIn(command));
     /// <summary>Only modules that carry their own text can appear more than once.</summary>
     internal static bool Repeats(BarModuleKind kind) => kind is BarModuleKind.Text or BarModuleKind.Launcher or BarModuleKind.Script or BarModuleKind.Separator;
+
+    /// <summary>Modules the system panel took over: its switches and the panels behind them do what they did. Taken off any bar.</summary>
+    internal static bool Retired(BarModuleKind kind) => kind is BarModuleKind.Wifi or BarModuleKind.Microphone or BarModuleKind.Bluetooth;
 }
 
 internal sealed class TopBarSettings
@@ -120,6 +142,8 @@ internal sealed class TopBarSettings
     public List<BarModule>? Left { get; set; }
     public List<BarModule>? Center { get; set; }
     public List<BarModule>? Right { get; set; }
+    /// <summary>The system module was added to the bar once, so taking it away later is kept.</summary>
+    public bool SystemModuleGiven { get; set; }
 
     /// <summary>Style declarations, named as in a stylesheet, which itself has the last word.</summary>
     public Dictionary<string, string> BarStyle { get; set; } = new();
@@ -176,6 +200,9 @@ internal sealed class TopBarSettings
     public bool IslandBold { get; set; }
     public string WeatherPlace { get; set; } = "";
     public bool WeatherFahrenheit { get; set; }
+    public ScreenTimeStyle ScreenTimeStyle { get; set; }
+    /// <summary>The daily screen time limit, in minutes; 0 for none.</summary>
+    public int ScreenTimeLimit { get; set; }
 
     /// <summary>Workspaces are chosen on their own and run with or without the bar.</summary>
     [JsonPropertyName("Workspaces")] public bool WorkspacesEnabled { get; set; }
@@ -231,6 +258,8 @@ internal sealed class TopBarSettings
         Opacity = Clamp(Opacity, .2, 1, .92);
         MediaWidth = Clamp(MediaWidth, 80, 600, 260);
         VisualizerBars = Math.Clamp(VisualizerBars, 3, 64);
+        ScreenTimeLimit = Math.Clamp(ScreenTimeLimit, 0, 24 * 60);
+        if (!Enum.IsDefined(ScreenTimeStyle)) ScreenTimeStyle = ScreenTimeStyle.Line;
         VisualizerWidth = Clamp(VisualizerWidth, 16, 600, 110);
         IslandSeconds = Clamp(IslandSeconds, 1, 30, 4);
         IslandWidth = Clamp(IslandWidth, 160, 900, 380);
@@ -278,10 +307,16 @@ internal sealed class TopBarSettings
         Right ??= Chosen((BarModuleKind.Media, ShowMedia), (BarModuleKind.Cpu, ShowCpu), (BarModuleKind.Memory, ShowMemory),
             (BarModuleKind.Volume, ShowVolume), (BarModuleKind.Battery, ShowBattery));
         ShowTitle = ShowClock = ShowMedia = ShowCpu = ShowMemory = ShowVolume = ShowBattery = null;
+        // The system panel used to open from the readings; it has its own module now, given once at the right end.
+        if (!SystemModuleGiven)
+        {
+            if (!Modules.Any(module => module?.Kind == BarModuleKind.System)) Right.Add(new BarModule(BarModuleKind.System));
+            SystemModuleGiven = true;
+        }
         var seen = new HashSet<BarModuleKind>();
         foreach (var list in new[] { Left, Center, Right })
         {
-            list.RemoveAll(module => module == null || !Enum.IsDefined(module.Kind) || !BarModule.Repeats(module.Kind) && !seen.Add(module.Kind));
+            list.RemoveAll(module => module == null || !Enum.IsDefined(module.Kind) || BarModule.Retired(module.Kind) || !BarModule.Repeats(module.Kind) && !seen.Add(module.Kind));
             foreach (var module in list) module.Normalize();
         }
     }

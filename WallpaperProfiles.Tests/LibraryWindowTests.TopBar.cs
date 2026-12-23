@@ -62,6 +62,7 @@ public sealed partial class LibraryWindowTests
             bar.UpdateSystem(new SystemSnapshot(12, 48, 40, false, 88, false, 61, 2_400_000, 120_000, TimeSpan.FromHours(5)));
             bar.UpdateWeather(new WeatherReport("Lisbon", 21, 20, 56, 12, 2, true, false, Array.Empty<WeatherDay>()));
             bar.UpdateMedia(new WidgetStyles.SamplePlayer().ReadAsync(default).Result);
+            bar.UpdateConnections(new ConnectionSnapshot("Home", 4, true, true, 2, false));
             content.Measure(new Size(1900, 64)); content.Arrange(new Rect(0, 0, 1900, 50)); content.UpdateLayout();
             // The island shows one thing at a time, and here that is the volume.
             foreach (var kind in Enum.GetValues<BarModuleKind>().Except(new[] { BarModuleKind.Workspaces, BarModuleKind.Visualizer, BarModuleKind.Island }))
@@ -178,13 +179,50 @@ public sealed partial class LibraryWindowTests
         var settings = new SettingsStore(Path.Combine(dir, "transition-settings.json"));
         var chosen = new AppSettings();
         var transitions = new TransitionsPage(settings, chosen, () => Array.Empty<string>());
-        Find<Button>(transitions, "TransitionWave").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Find<Button>(transitions, "TransitionSpiral").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         Find<Slider>(transitions, "TransitionSeconds").Value = 3; Find<Slider>(transitions, "TransitionCell").Value = 12; Find<Slider>(transitions, "TransitionAngle").Value = 90;
         Find<CheckBox>(transitions, "TransitionGlow").IsChecked = false;
         Find<TextBox>(transitions, "TransitionGlowColor").Text = "#FF0000";
         Assert.True(transitions.SaveNow());
-        Assert.Equal(new TransitionOptions(WallpaperTransitionStyle.Wave, 3, 12, false, "#FF0000", .05, 90), settings.Load().Transition);
+        Assert.Equal(new TransitionOptions(WallpaperTransitionStyle.Spiral, 3, 12, false, "#FF0000", .05, 90), settings.Load().Transition);
         Find<TextBox>(transitions, "TransitionGlowColor").Text = "";
+        Assert.True(transitions.SaveNow());
+
+        // Several transitions for every profile, and sets of their own for two profiles.
+        var calm = Guid.NewGuid(); var loud = Guid.NewGuid(); var plain = Guid.NewGuid();
+        var mixed = new TransitionsPage(settings, settings.Load(), () => Array.Empty<string>(), profiles: () => new[] { (calm, "Calm"), (loud, "Loud"), (plain, "Plain") });
+        void Click(string style) => Find<Button>(mixed, "Transition" + style).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        void For(Guid profile)
+        {
+            var target = Find<System.Windows.Controls.ComboBox>(mixed, "TransitionsFor");
+            target.SelectedItem = target.Items.Cast<object>().Single(item => item.GetType().GetProperty("Value")!.GetValue(item)!.Equals(profile));
+        }
+        Click("Fade");
+        Find<CheckBox>(mixed, "TransitionsSeveral").IsChecked = true;
+        Click("Spiral"); Click("Blinds");
+        For(calm); Click("Spiral"); Click("Blinds"); Click("Grow");   // Starts from every profile's three: takes two away, adds one.
+        For(loud); Find<CheckBox>(mixed, "TransitionsSeveral").IsChecked = false; Click("Glitch");
+        For(plain); Click("Morph"); Find<Button>(mixed, "TransitionsForEveryone").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Assert.True(mixed.SaveNow());
+        var kept = settings.Load();
+        Assert.Equal(new[] { WallpaperTransitionStyle.Fade, WallpaperTransitionStyle.Spiral, WallpaperTransitionStyle.Blinds }, kept.TransitionsFor(Guid.Empty));
+        Assert.Equal(new[] { WallpaperTransitionStyle.Fade, WallpaperTransitionStyle.Grow }, kept.TransitionsFor(calm));
+        Assert.Equal(new[] { WallpaperTransitionStyle.Glitch }, kept.TransitionsFor(loud));
+        Assert.Equal(kept.TransitionsFor(Guid.Empty), kept.TransitionsFor(plain));
+        Assert.False(kept.ProfileTransitions.ContainsKey(plain));
+        var random = new Random(3);
+        var played = Enumerable.Range(0, 60).Select(_ => kept.TransitionFor(calm, random).Style).ToHashSet();
+        Assert.Equal(new HashSet<WallpaperTransitionStyle> { WallpaperTransitionStyle.Fade, WallpaperTransitionStyle.Grow }, played);
+        Assert.Equal(3, kept.TransitionFor(loud, random).Seconds);
+        // A page opened later shows what was saved, and a profile that has gone is forgotten.
+        var reopened = new TransitionsPage(settings, settings.Load(), () => Array.Empty<string>(), profiles: () => new[] { (loud, "Loud") });
+        string Status(string style) => System.Windows.Automation.AutomationProperties.GetItemStatus(Find<Button>(reopened, "Transition" + style));
+        Assert.Equal(("Selected", ""), (Status("Spiral"), Status("Glitch")));
+        var shownFor = Find<System.Windows.Controls.ComboBox>(reopened, "TransitionsFor");
+        shownFor.SelectedIndex = 1;
+        Assert.Equal(("", "Selected"), (Status("Spiral"), Status("Glitch")));
+        Assert.True(reopened.SaveNow());
+        Assert.False(settings.Load().ProfileTransitions.ContainsKey(calm));
         Assert.True(transitions.SaveNow());
 
         var export = Environment.GetEnvironmentVariable("BELIE_TOPBAR_EXPORT");
@@ -214,7 +252,7 @@ public sealed partial class LibraryWindowTests
                     PumpUntil(() => asked);
                     PumpUntil(() => !preview.IsPlaying);
                 }
-                preview.Options = () => new TransitionOptions(WallpaperTransitionStyle.Wave, 3, 8);
+                preview.Options = () => new TransitionOptions(WallpaperTransitionStyle.Spiral, 3, 8);
                 preview.Play(); PumpUntil(() => preview.IsPlaying);
                 if (!string.IsNullOrEmpty(export))
                 {

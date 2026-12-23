@@ -25,7 +25,9 @@ Use your editor's **Go to definition** on each called method. **Find all referen
 | Wallpaper preview, browsing, ordering, source pickers | `UI/MainWindow.Preview.cs` |
 | Save, apply, duplicate, delete, profile editor launch | `UI/MainWindow.Editing.cs` |
 | Themes, updates, settings dialog | `UI/MainWindow.Settings.cs` |
-| Transition between wallpaper pictures | `Engine/WallpaperTransition.cs` (windows, frames, hand-over), `Engine/TransitionField.cs` (which cell changes when, subject outline), `Engine/TransitionPainter.cs` (drawing a frame, dimming). Skipped when windows together cover the desktop: `DesktopLayer.IsDesktopCoveredTogether` |
+| Transition between wallpaper pictures | `Engine/WallpaperTransition.cs` (windows, frames, hand-over), `Engine/TransitionField.cs` (which cell changes when, subject outline), `Engine/TransitionPainter.cs` (drawing a frame, dimming). A timed change waits while the desktop is hidden (`DesktopLayer.IsDesktopHidden`) or a game is in front (`GameGuard.GameInFront`) |
+| Transitions drawn by the graphics card | `Engine/Gpu/` (device, scenes, styles, and the shaders in `Shaders/`), `Engine/WallpaperTransition.Composition.cs` (their window) |
+| Live wallpaper playback | `Engine/LiveWallpaperSurface.cs` (window, GIFs, processor fallback), `Engine/GpuVideoRenderer.cs` (video on the graphics card), `Engine/LiveSwapChain.cs`, placed on the desktop by `Engine/DesktopLayer.cs` |
 | Library organization | `UI/LibraryWindow.xaml.cs` |
 | Online wallpaper discovery | `UI/LibraryWindow.Marketplace.cs`, `Infrastructure/WallhavenClient.cs` |
 | Widget editor state, selection, saving, deletion | `UI/DesktopCanvasView.cs` |
@@ -47,13 +49,15 @@ Use your editor's **Go to definition** on each called method. **Find all referen
 | Bar looks, module and part editors | `Engine/BarRice.cs`, `UI/TopBarPage.Looks.cs`, `UI/TopBarPage.Editing.cs`, `UI/BarPreview.cs` |
 | Bar stylesheet (`topbar.css`), fonts, shapes | `Engine/BarStylesheet.cs`, `UI/BarFrame.cs` |
 | Bar island, script modules | `UI/BarIsland.cs`, `Engine/BarScripts.cs` |
-| Wallpaper switcher and its keys | `UI/WallpaperSwitcher.cs`, `UI/SwitcherDeck.cs`, `UI/SwitcherPage.cs`, `Engine/WallpaperKeys.cs` |
+| Wallpaper switcher and its keys | `UI/WallpaperSwitcher.cs`, `UI/SwitcherDeck.cs`, `UI/SwitcherFan.cs`, `UI/SwitcherZoom.cs`, `UI/SwitcherPage.cs`, `Engine/WallpaperKeys.cs` |
 | Transitions page and its preview | `UI/TransitionsPage.cs` |
 | Subject cut-out with BiRefNet (optional download, one cut-out per picture, cached) | `Engine/SubjectModel.cs`, laid over the screen by `SubjectFinder.FromCutout` |
 | Creature team: contributions, levels, the downloaded sprite pack | `Engine/CreatureTeam.cs`, `Models/TeamState.cs`; Belie's own pack is drawn by `scripts/make_creatures.py` into `creatures/` |
 | The team on the bar (Team module and its panel), and its settings page | `TopBarWindow.BuildTeam`, `UI/TeamPanel.cs` (also `TeamService`); account and pack in `UI/TeamPage.cs` |
 | The leader walking on windows | `UI/DesktopWalker.cs` |
 | Bar readings: system, weather, colors of the wallpaper | `Engine/SystemReadings.cs`, `Engine/WeatherSource.cs`, `Engine/WallpaperColors.cs` |
+| Bar panels: volume mixer, system, Wi-Fi, Bluetooth, screen time | `UI/SoundAndSystemPanels.cs`, `UI/BluetoothPanel.cs`, `UI/WifiPasswordCard.cs`, `UI/WellbeingPanel.cs`; what they read and change in `Engine/AudioMixer.cs`, `Engine/SystemControls.cs`, `Engine/Connections.cs`, `Engine/WifiNetworks.cs`, `Engine/BluetoothAudio.cs`, `Engine/ScreenTime.cs` |
+| The lock screen kept ready for its keys, and its timing in the log | `Engine/LockScreenStandby.cs`, `Coordination/LockScreenService.cs`, `Infrastructure/LockTiming.cs` |
 | Workspace keys, shared with profile shortcuts | `Engine/WorkspaceKeys.cs`, `Infrastructure/ProfileShortcutManager.cs` |
 | Workspace rules | `Workspaces/WorkspaceManager.cs` |
 | Window frames and work areas for workspace animations | `Workspaces/WindowFrames.cs` |

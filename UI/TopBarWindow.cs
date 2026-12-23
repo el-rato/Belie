@@ -160,7 +160,7 @@ internal sealed class TopBarWindow : Window
     private readonly List<View> _views = new();
     private readonly Border _cover = new() { CornerRadius = new CornerRadius(5), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     private Button? _previous, _toggle, _next;
-    private readonly Popup _popup = new() { AllowsTransparency = true, StaysOpen = true, PopupAnimation = PopupAnimation.Fade };
+    private readonly Popup _popup = new() { AllowsTransparency = true, StaysOpen = true, PopupAnimation = PopupAnimation.None };
     private readonly DispatcherTimer _popupClose = new() { Interval = TimeSpan.FromMilliseconds(700) };
     private TopBarSettings _settings = new TopBarSettings().Normalize();
     private IReadOnlyList<WorkspaceState> _states = Array.Empty<WorkspaceState>();
@@ -187,7 +187,9 @@ internal sealed class TopBarWindow : Window
     public event Action<int>? WindowSent;
     public event Action<PlaybackCommand>? MediaCommand;
     public event Action<string>? LauncherClicked;
-    public event Action? MuteClicked, SettingsClicked, HideClicked;
+    public event Action? MuteClicked, SettingsClicked, HideClicked, BluetoothClicked, ConnectionsChanged;
+    private bool _holdPopup;
+    private int _awayTicks;
     public event Action<int>? VolumeScrolled;
     internal bool PopupOpen => _popup.IsOpen;
     internal Func<INowPlayingSource>? PlayerSource { get; set; }
@@ -216,12 +218,16 @@ internal sealed class TopBarWindow : Window
         _bar.Child = new BarSections((_left, _leftRow), (_center, _centerRow), (_right, _rightRow)); Content = _bar;
         _bar.VerticalAlignment = VerticalAlignment.Top;
         _bar.RenderTransform = _slide;
-        _autoHide.Tick += (_, _) => { if (_settings.AutoHide) CheckAutoHide(); else CheckFullscreen(); };
+        _autoHide.Tick += (_, _) => { if (_settings.AutoHide && !_covered) CheckAutoHide(); else CheckFullscreen(); };
 
         _popupClose.Tick += (_, _) =>
         {
-            if (_popup.Child is { IsMouseOver: true } || _popup.PlacementTarget is { IsMouseOver: true } || _popup.Child is { IsMouseCaptureWithin: true }) return;
-            ClosePopup();
+            if (_holdPopup || _popup.Child is { IsMouseOver: true } || _popup.PlacementTarget is { IsMouseOver: true } || _popup.Child is { IsMouseCaptureWithin: true }
+                || MouseOnTheWayToPopup()) { _awayTicks = 0; return; }
+            // Away for two looks in a row, so slipping off the edge for a moment does not close it.
+            if (++_awayTicks < 2) return;
+            _awayTicks = 0;
+            FadePopup();
         };
 
         var menu = new ContextMenu();
@@ -244,10 +250,14 @@ internal sealed class TopBarWindow : Window
             Place(_screen);
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(() => Place(_screen));
-        Closed += (_, _) => { _autoHide.Stop(); ClosePopup(); EndSweep(); CompositionTarget.Rendering -= DrawPill; _dock?.Dispose(); };
+        AwakeChanged += ShowAwake; FocusChanged += ShowFocus;
+        Closed += (_, _) => { _autoHide.Stop(); _osdHide.Stop(); _osd.IsOpen = false; ClosePopup(); EndSweep(); CompositionTarget.Rendering -= DrawPill; _dock?.Dispose(); AwakeChanged -= ShowAwake; FocusChanged -= ShowFocus; };
     }
 
     private bool _covered;
+    /// <summary>Whether a full-screen app hides this bar, so nothing on it needs to be kept up to date.</summary>
+    internal bool Covered => _covered;
+    internal event Action? Uncovered;
 
     // Auto-hide: the bar draws over windows and slides out of their way.
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromMilliseconds(100) };
@@ -399,12 +409,15 @@ internal sealed class TopBarWindow : Window
         else { _slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null); _slide.Y = to; }
     }
 
+    /// <summary>How often the bar looks around. Behind a full-screen app it only waits for that to end, which a change of focus also tells it.</summary>
+    private TimeSpan LookEvery => TimeSpan.FromMilliseconds(_covered ? 1000 : _settings.AutoHide ? 100 : 250);
+
     private void UpdateAutoHide()
     {
         if (IsPreview) { _autoHide.Stop(); return; }
         // The same look serves both: sliding out of the way, and stepping aside for a full-screen app. A bar that keeps
         // its own strip only needs the second, so it looks less often.
-        _autoHide.Interval = TimeSpan.FromMilliseconds(_settings.AutoHide ? 100 : 250);
+        _autoHide.Interval = LookEvery;
         _autoHide.Start();
         if (_settings.AutoHide) return;
         _lastWanted = Environment.TickCount64;
@@ -426,6 +439,7 @@ internal sealed class TopBarWindow : Window
     {
         if (covered == _covered) return;
         _covered = covered;
+        _autoHide.Interval = LookEvery;
         Topmost = !covered;
         // Nothing of the bar is seen, so a game gets its share of the machine too.
         _bar.Visibility = covered ? Visibility.Hidden : Visibility.Visible;
@@ -435,6 +449,7 @@ internal sealed class TopBarWindow : Window
             NativeMethods.SetWindowPos(_handle, NativeMethods.HwndBottom, 0, 0, 0, 0,
                 NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
         }
+        else Uncovered?.Invoke();
     }
 
     private static System.Drawing.Rectangle? MonitorBounds(IntPtr window)
@@ -592,7 +607,9 @@ internal sealed class TopBarWindow : Window
         _settings = settings;
         var moved = before != (FullHeight, Overhang, _settings.Edge, _settings.AutoHide);
         if (_css != settings.Css) { _css = settings.Css; _sheet = BarStylesheet.Parse(_css); }
-        ClosePopup();
+        // A new wallpaper's colors re-apply the bar every few minutes; an open panel stays open through that, on its module's new frame.
+        var openOn = _popup.IsOpen ? _views.FirstOrDefault(view => view.Frame == _popup.PlacementTarget)?.Module : null;
+        if (openOn == null) ClosePopup();
         var matched = settings.Colors == TopBarColors.Wallpaper ? colors : null;
         var background = matched?.Background ?? Parse(settings.BackgroundColor, "#111613");
         var accent = matched?.Accent ?? Parse(settings.AccentColor, "#DDF79D");
@@ -603,6 +620,8 @@ internal sealed class TopBarWindow : Window
         // A stylesheet may redefine these too.
         (background, textColor, accent, borderColor) = (_palette["background"], _palette["text"], _palette["accent"], _palette["border"]);
         _accent = Frozen(accent); _text = Frozen(textColor); _ink = InkFor(accent);
+        // Screen time wears the wallpaper's own accent even on a bar with colors of its own.
+        _wallpaperAccent = colors != null ? Frozen(colors.Accent) : _accent;
         background.A = (byte)Math.Round(background.A * settings.Opacity);
         _fill = Frozen(background);
         var border = _border = Frozen(borderColor);
@@ -648,6 +667,12 @@ internal sealed class TopBarWindow : Window
             row.Spacing = look.Spacing ?? (settings.Style == TopBarStyle.Pills ? Math.Max(4, settings.ModuleSpacing / 2) : settings.ModuleSpacing);
         }
         BuildModules(border);
+        if (openOn != null)
+        {
+            var again = _views.FirstOrDefault(view => ReferenceEquals(view.Module, openOn))
+                ?? _views.FirstOrDefault(view => view.Module.Kind == openOn.Kind && view.Module.Name == openOn.Name);
+            if (again != null) _popup.PlacementTarget = again.Frame; else ClosePopup();
+        }
         if (moved) Place(_screen);
         UpdateAutoHide();
     }
@@ -704,15 +729,82 @@ internal sealed class TopBarWindow : Window
             return;
         }
         Dress(view.Frame, look);
+        if (JoinIsland(view)) return;
         // The leader's level stands out in the accent, as it does in the team panel.
         if (view.Module.Kind == BarModuleKind.Team && view.Text != null) view.Text.Foreground = look.Color ?? _accent;
+        if (Pilled(view.Module.Kind) && look.Background == null)
+        {
+            if (!_pillHover.Contains(view.Frame))
+            {
+                _pillHover.Add(view.Frame);
+                view.Frame.MouseEnter += (_, _) => DressPill(view, true);
+                view.Frame.MouseLeave += (_, _) => DressPill(view, false);
+            }
+            _pilled.Add(view.Frame);
+            DressPill(view, hovered);
+            return;
+        }
         if (view.Icon == null) return;
-        view.Icon.Foreground = look.IconColor ?? look.Color ?? _accent;
+        view.Icon.Foreground = look.IconColor ?? look.Color ?? (view.Module.Kind == BarModuleKind.ScreenTime ? _wallpaperAccent : _accent);
         view.Icon.FontSize = look.Size ?? FontSize;
         var icon = Look(new Dictionary<string, string>(), new BarElement("icon", "", hovered ? "hover" : "", element));
         if (icon.Color != null) view.Icon.Foreground = icon.Color;
         if (icon.Size != null) view.Icon.FontSize = icon.Size.Value;
         if (icon.Margin != null) view.Icon.Margin = icon.Margin.Value;
+    }
+
+    /// <summary>The island right beside a module in its part of the bar, and whether the module comes after it.</summary>
+    private (View Island, bool After)? IslandBeside(View view)
+    {
+        foreach (var list in new[] { _settings.Left, _settings.Center, _settings.Right })
+        {
+            var at = list?.IndexOf(view.Module) ?? -1;
+            if (at < 0) continue;
+            foreach (var near in new[] { at - 1, at + 1 })
+                if (near >= 0 && near < list!.Count && list[near].Kind == BarModuleKind.Island
+                    && _views.FirstOrDefault(other => ReferenceEquals(other.Module, list[near])) is { } island)
+                    return (island, near < at);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A system module beside the island becomes a round bubble in the island's own colors and height, close up against it,
+    /// so the two read as one. A module with a style of its own keeps it.
+    /// </summary>
+    private bool JoinIsland(View view)
+    {
+        if (view.Module.Kind != BarModuleKind.System || view.Module.Style.Count > 0 || view.Module.Text.Length > 0 || IslandBeside(view) is not { } beside) return false;
+        var own = Look(BarIsland.Declarations(_settings), beside.Island.Element);
+        var size = Math.Max(10, own.Height ?? _settings.Height - _bar.Padding.Top - _bar.Padding.Bottom);
+        var frame = view.Frame;
+        frame.Background = own.Background ?? _fill;
+        frame.BorderBrush = own.BorderColor ?? _accent;
+        frame.BorderThickness = own.Border ?? new Thickness(0);
+        frame.Opacity = own.Opacity ?? 1;
+        // It reaches under the island's round end with square corners there, so the two fill in as one shape with no gap
+        // or pinch between them. The island's own padding is wider than that end, so nothing of it is hidden.
+        var reach = size / 2;
+        frame.Width = size + reach;
+        frame.Height = size;
+        frame.CornerRadius = beside.After ? new CornerRadius(0, reach, reach, 0) : new CornerRadius(reach, 0, 0, reach);
+        frame.Padding = beside.After ? new Thickness(reach, 0, 0, 0) : new Thickness(0, 0, reach, 0);
+        frame.VerticalAlignment = VerticalAlignment.Center;
+        var tuck = -(((frame.Parent as BarRow)?.Spacing ?? _settings.ModuleSpacing) + reach);
+        frame.Margin = beside.After ? new Thickness(tuck, 0, 0, 0) : new Thickness(0, 0, tuck, 0);
+        // The island stays on top: as it grows for a song or a notice it covers the bubble, rather than the other way round.
+        System.Windows.Controls.Panel.SetZIndex(beside.Island.Frame, 1);
+        view.Content.HorizontalAlignment = HorizontalAlignment.Center;
+        view.Content.VerticalAlignment = VerticalAlignment.Center;
+        if (view.Icon != null)
+        {
+            view.Icon.Margin = new Thickness(0);
+            view.Icon.HorizontalAlignment = HorizontalAlignment.Center;
+            view.Icon.FontSize = (own.Size ?? FontSize) * 1.05;
+            // Colored like the island's clock.
+            view.Icon.Foreground = own.Color ?? (_settings.Colors == TopBarColors.Wallpaper ? _accent : _text);
+        }
+        return true;
     }
 
     private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
@@ -736,6 +828,7 @@ internal sealed class TopBarWindow : Window
                     : new BarElement("module", kind, "module " + kind, parent));
                 DressModule(view, hovered: false);
                 AddCommands(view);
+                if (view.Frame.Cursor == Cursors.Hand && module.Kind is not (BarModuleKind.Island or BarModuleKind.Workspaces)) Spring(view.Frame);
                 if (_sheet.Styles(view.Element with { Classes = view.Element.Classes + " hover" }))
                 {
                     view.Frame.MouseEnter += (_, _) => DressModule(view, hovered: true);
@@ -745,8 +838,12 @@ internal sealed class TopBarWindow : Window
                 _views.Add(view); row.Children.Add(view.Frame);
             }
         }
+        // Dressed again now that every island is built and every module sits in its row, so one can join the island beside it.
+        foreach (var view in _views.Where(view => view.Module.Kind == BarModuleKind.System)) DressModule(view, hovered: false);
         UpdateClock(DateTime.Now);
-        ShowMedia(); ShowSystem(); ShowWeather(); ShowTitle(); ShowScripts();
+        ShowMedia(); ShowSystem(); ShowWeather(); ShowTitle(); ShowScripts(); ShowAwake(); ShowLayout(); ShowFocus(); ShowConnections();
+        if (_screenTime != null) UpdateScreenTime(_screenTime);
+        else Set(BarModuleKind.ScreenTime, true, "0m");
         BuildWorkspaces();
     }
 
@@ -778,7 +875,7 @@ internal sealed class TopBarWindow : Window
             icon = new TextBlock { Text = glyph, FontFamily = module.Icon.Length > 0 ? BarFonts.Find(_settings.FontFamily) : new FontFamily(module.Kind == BarModuleKind.Weather ? "Segoe UI Symbol" : "Segoe MDL2 Assets"),
                 FontSize = _settings.FontSize, FontWeight = FontWeights.Normal, Foreground = _accent, VerticalAlignment = VerticalAlignment.Center,
                 // An icon with nothing beside it needs no space there.
-                Margin = new Thickness(0, 0, module.Kind is BarModuleKind.Wallpaper && module.Text.Length == 0 || module.Kind is BarModuleKind.Launcher && module.Text.Length == 0 || module.Format == "{icon}" ? 0 : 7, 0) };
+                Margin = new Thickness(0, 0, module.Kind is BarModuleKind.Wallpaper && module.Text.Length == 0 || module.Kind is BarModuleKind.Launcher or BarModuleKind.System && module.Text.Length == 0 || module.Format == "{icon}" ? 0 : 7, 0) };
             var row = new DockPanel { LastChildFill = true };
             DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon); row.Children.Add(text);
             content = row;
@@ -839,9 +936,10 @@ internal sealed class TopBarWindow : Window
                 break;
             case BarModuleKind.Volume:
                 frame.Cursor = Cursors.Hand;
-                frame.ToolTip = "Click to mute, scroll to change the volume";
-                frame.MouseWheel += (_, e) => { VolumeScrolled?.Invoke(e.Delta > 0 ? 2 : -2); e.Handled = true; };
-                frame.MouseLeftButtonUp += (_, _) => MuteClicked?.Invoke();
+                frame.ToolTip = "Click for the volume mixer, right-click to mute, scroll to change the volume";
+                frame.MouseWheel += (_, e) => { ExpectOsd(); VolumeScrolled?.Invoke(e.Delta > 0 ? 2 : -2); e.Handled = true; };
+                frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, () => CreateMixer(), VolumePanel.PanelWidth, VolumePanel.PanelHeight);
+                frame.MouseRightButtonUp += (_, e) => { ExpectOsd(); MuteClicked?.Invoke(); e.Handled = true; };
                 break;
             case BarModuleKind.Clock or BarModuleKind.Date:
                 frame.Cursor = Cursors.Hand;
@@ -853,6 +951,37 @@ internal sealed class TopBarWindow : Window
                 frame.ToolTip = "Your team";
                 content = BuildTeam(text);
                 frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, () => new TeamPanel(_text, _accent), TeamPanel.PanelWidth, TeamPanel.PanelHeight);
+                break;
+            case BarModuleKind.ScreenTime:
+                frame.Cursor = Cursors.Hand;
+                frame.ToolTip = "Screen time today; click for the week, your apps and when you use the computer";
+                content = BuildScreenTime(module, icon, text);
+                frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, () => new WellbeingPanel(ScreenTimeLog.Load(), _text, _wallpaperAccent, _settings.ScreenTimeLimit),
+                    WellbeingPanel.PanelWidth, WellbeingPanel.PanelHeight);
+                break;
+            case BarModuleKind.KeepAwake:
+                frame.Cursor = Cursors.Hand;
+                frame.MouseLeftButtonUp += (_, _) => KeepAwake(!_awake);
+                break;
+            case BarModuleKind.System:
+                text.Text = module.Text;
+                text.Visibility = Show(module.Text.Length > 0);
+                frame.Cursor = Cursors.Hand;
+                frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, CreateSystemPanel, SystemPanel.PanelWidth, SystemPanel.PanelHeight);
+                // What the volume module did, so the panel's module can stand in for it.
+                frame.MouseWheel += (_, e) => { ExpectOsd(); VolumeScrolled?.Invoke(e.Delta > 0 ? 2 : -2); e.Handled = true; };
+                frame.MouseRightButtonUp += (_, e) => { ExpectOsd(); MuteClicked?.Invoke(); e.Handled = true; };
+                frame.ToolTip = "System: volume, brightness, Wi-Fi, Bluetooth and power. Scroll to change the volume, right-click to mute";
+                break;
+            case BarModuleKind.Focus:
+                frame.Cursor = Cursors.Hand;
+                frame.MouseLeftButtonUp += (_, _) => StartFocus(_focusEnds == null);
+                frame.MouseWheel += (_, e) => { ChangeFocus(e.Delta > 0 ? 5 : -5); e.Handled = true; };
+                break;
+            case BarModuleKind.Keyboard:
+                frame.Cursor = Cursors.Hand;
+                frame.ToolTip = "Keyboard layout; click for the next one";
+                frame.MouseLeftButtonUp += (_, _) => NextLayout();
                 break;
             case BarModuleKind.Weather:
                 frame.Cursor = Cursors.Hand;
@@ -915,6 +1044,443 @@ internal sealed class TopBarWindow : Window
         _teamSprite.Visibility = Show(leader != null);
         if (view.Text != null) view.Text.Text = leader == null ? "Team" : "Lv " + TeamProgress.Level(state.Members[state.Leader].Xp);
         AutomationProperties.SetName(view.Frame, leader == null ? "Team" : $"Team, {leader.Name} level {TeamProgress.Level(state.Members[state.Leader].Xp)}");
+    }
+
+    private readonly Dictionary<BarModule, BarGauge> _gauges = new();
+    private Brush _wallpaperAccent = Brushes.White;
+
+    /// <summary>The value with a line under it, a ring in place of the icon, or the value alone.</summary>
+    private FrameworkElement BuildScreenTime(BarModule module, TextBlock? icon, TextBlock text)
+    {
+        var style = _settings.ScreenTimeStyle;
+        if (style == ScreenTimeStyle.Text) { _gauges.Remove(module); return (FrameworkElement?)icon?.Parent ?? text; }
+        var gauge = new BarGauge { Ring = style == ScreenTimeStyle.Ring, VerticalAlignment = VerticalAlignment.Center };
+        _gauges[module] = gauge;
+        // The icon and the value leave the row they were put in.
+        if (icon?.Parent is DockPanel row) row.Children.Clear();
+        if (gauge.Ring)
+        {
+            gauge.Width = gauge.Height = Math.Max(12, _settings.FontSize * 1.25);
+            gauge.Margin = new Thickness(0, 0, 7, 0);
+            var ring = new StackPanel { Orientation = Orientation.Horizontal };
+            ring.Children.Add(gauge); ring.Children.Add(text);
+            return ring;
+        }
+        gauge.Height = 3; gauge.Margin = new Thickness(0, 3, 0, 0);
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var top = new StackPanel { Orientation = Orientation.Horizontal };
+        if (icon != null) top.Children.Add(icon);
+        top.Children.Add(text);
+        stack.Children.Add(top); stack.Children.Add(gauge);
+        return stack;
+    }
+
+    /// <summary>Today against the limit, or against the usual day when there is none.</summary>
+    private ScreenTimeLog? _screenTime;
+
+    private static bool _warmed;
+
+    public void UpdateScreenTime(ScreenTimeLog log)
+    {
+        _screenTime = log;
+        // The first panel takes a second to make while .NET compiles it, so one is made unseen while the bar is idle.
+        if (!_warmed && !IsPreview)
+        {
+            _warmed = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                var panel = new WellbeingPanel(log, _text, _wallpaperAccent, _settings.ScreenTimeLimit) { Width = WellbeingPanel.PanelWidth - 32, Height = WellbeingPanel.PanelHeight - 32 };
+                panel.Measure(new System.Windows.Size(panel.Width, panel.Height)); panel.Arrange(new Rect(0, 0, panel.Width, panel.Height));
+            });
+        }
+        var today = log.TotalOn(DateTime.Today);
+        var average = log.Average(DateTime.Today);
+        var limit = _settings.ScreenTimeLimit * 60;
+        // Without a limit, against half again the usual day, or a working day before there is one.
+        var ratio = limit > 0 ? today / (double)limit : today / (average > 0 ? average * 1.5 : 8 * 3600.0);
+        var accent = _wallpaperAccent is SolidColorBrush { Color: var color } ? color : Colors.Teal;
+        var tone = BarGauge.Tone(ratio, limit > 0, accent);
+        Set(BarModuleKind.ScreenTime, true, ScreenTimeLog.Duration(today));
+        var track = Frozen(Color.FromArgb(60, ((SolidColorBrush)_text).Color.R, ((SolidColorBrush)_text).Color.G, ((SolidColorBrush)_text).Color.B));
+        foreach (var view in Of(BarModuleKind.ScreenTime))
+        {
+            if (_gauges.TryGetValue(view.Module, out var gauge)) gauge.Show(ratio, Frozen(tone), track);
+            if (limit > 0 && ratio >= .85) view.Text!.Foreground = Frozen(tone); else view.Text!.ClearValue(TextBlock.ForegroundProperty);
+            AutomationProperties.SetName(view.Frame, $"Screen time today {ScreenTimeLog.Duration(today)}");
+        }
+        UpdateSections();
+    }
+
+    private static bool _awake;
+    private static event Action? AwakeChanged;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern uint SetThreadExecutionState(uint flags);
+
+    /// <summary>Keeps the computer and the screen from sleeping while on, for every bar; the bar's thread holds it.</summary>
+    private void KeepAwake(bool on)
+    {
+        const uint continuous = 0x80000000, system = 0x1, display = 0x2;
+        if (!IsPreview) _ = SetThreadExecutionState(on ? continuous | system | display : continuous);
+        _awake = on;
+        AwakeChanged?.Invoke();
+    }
+
+    private ConnectionSnapshot? _connections;
+    private static int? _brightness;
+    private static bool _brightnessAsked;
+
+    private FrameworkElement CreateSystemPanel()
+    {
+        // Asked of Windows away from the bar, which would otherwise wait for it; the slider shows from the next opening.
+        if (!_brightnessAsked) { _brightnessAsked = true; _ = Task.Run(() => _brightness = SystemControls.Brightness()); }
+        else if (_brightness != null) _ = Task.Run(() => _brightness = SystemControls.Brightness());
+        var summary = string.Join("  ·  ", new[]
+        {
+            _reading is { } reading ? "Up " + SystemSnapshot.Duration(reading.Uptime) : null,
+            _reading?.Battery is { } battery ? $"Battery {battery}%{(_reading.Charging ? ", charging" : "")}" : null
+        }.Where(part => part != null));
+        void Changed() => ConnectionsChanged?.Invoke();
+        var toggles = new[]
+        {
+            new QuickToggle("Wi-Fi", "\uE701", () => _connections?.WifiOn ?? _connections?.Wireless == true, async () => { await Task.Run(WifiNetworks.TogglePowerAsync); Changed(); },
+                () => FromSystemPanel(CreateWifiPanel, OrbitPanel.PanelWidth, OrbitPanel.PanelHeight, padded: false)),
+            new QuickToggle("Bluetooth", "\uE702", () => _connections?.Bluetooth == true, async () => { await Task.Run(Connections.ToggleBluetoothAsync); Changed(); },
+                () => FromSystemPanel(CreateBluetoothPanel, BluetoothPanel.PanelWidth, BluetoothPanel.PanelHeight, padded: false)),
+            new QuickToggle("Microphone", "\uE720", () => _connections?.MicMuted == false, async () => { await Task.Run(Connections.ToggleMic); Changed(); },
+                () => FromSystemPanel(() => CreateMixer("Inputs"), VolumePanel.PanelWidth, VolumePanel.PanelHeight)),
+            new QuickToggle("Sound", "\uE767", () => _reading is { Muted: false }, () => { MuteClicked?.Invoke(); return Task.CompletedTask; },
+                () => FromSystemPanel(() => CreateMixer(), VolumePanel.PanelWidth, VolumePanel.PanelHeight)),
+            new QuickToggle("Keep awake", "\uE706", () => _awake, () => { KeepAwake(!_awake); return Task.CompletedTask; }),
+            new QuickToggle("Focus", "\uE7C1", () => _focusEnds != null, () => { StartFocus(_focusEnds == null); return Task.CompletedTask; })
+        };
+        return new SystemPanel(summary, AudioMixer.ReadOutput, _brightness, toggles, _text, _accent, _ink, _ => { },
+            action => { if (!IsPreview) { ClosePopup(); _ = Task.Run(() => DoPower(action)); } });
+    }
+
+    /// <summary>The volume mixer. The device in use shows at once; the rest of the devices and the apps follow a moment later.</summary>
+    private VolumePanel CreateMixer(string tab = "Outputs")
+    {
+        var mixer = new VolumePanel(AudioMixer.Read, _text, _accent, _ink, _ => { }, AudioMixer.ReadOutput());
+        if (tab != "Outputs") mixer.Tab = tab;
+        return mixer;
+    }
+
+    private FrameworkElement CreateWifiPanel() => new WifiPanel(_text, _accent, _ink, Moves, new WifiActions(
+        scan => Task.Run(() => WifiNetworks.ReadAsync(scan)), (name, password) => Task.Run(() => WifiNetworks.ConnectAsync(name, password)),
+        () => Task.Run(WifiNetworks.DisconnectAsync), () => Task.Run(WifiNetworks.TogglePowerAsync),
+        () => Open("ms-settings:network-wifi"), () => Open("ms-settings:privacy-location"), AskWifiPassword, () => ConnectionsChanged?.Invoke()));
+
+    private FrameworkElement CreateBluetoothPanel() => new BluetoothPanel(_connections, _text, _accent, _ink, Moves,
+        () => BluetoothClicked?.Invoke(), () => { if (!IsPreview) Open("ms-settings:bluetooth"); }, () => Task.Run(Connections.PairedAsync),
+        async (device, connect) => { var problem = await Task.Run(() => Connections.SetConnectedAsync(device, connect)); ConnectionsChanged?.Invoke(); return problem; });
+
+    /// <summary>Swaps the system panel for one of its switches' own panels, in the same popup under the system module.</summary>
+    private void FromSystemPanel(Func<FrameworkElement> create, double width, double height, bool padded = true) =>
+        // After the click has finished with the panel being replaced.
+        Dispatcher.BeginInvoke(() => SwapPopup(create, width, height, padded, back: false));
+
+    /// <summary>Lock goes to Belie's own lock screen when it is on, as its lock keys and "Lock now" do; otherwise Windows locks.</summary>
+    private static async Task DoPower(SystemControls.Power action)
+    {
+        if (action == SystemControls.Power.Lock && Persistence.LockScreenStore.Default.Load().Enabled)
+        {
+            try { await LockScreenSystem.StartScreenSaver(); return; }
+            catch (Exception ex) { Logger.Error("Starting the lock screen from the bar failed; Windows locks instead.", ex); }
+        }
+        SystemControls.Do(action);
+    }
+
+    // The volume shown for a moment under the bar, as serpantinum's does, after a change made from the bar.
+    private readonly Popup _osd = new() { AllowsTransparency = true, StaysOpen = true, PopupAnimation = PopupAnimation.None, Placement = PlacementMode.Bottom };
+    private readonly DispatcherTimer _osdHide = new() { Interval = TimeSpan.FromMilliseconds(1400) };
+    private DateTime _osdUntil;
+    private PillSlider? _osdLevel;
+    private TextBlock? _osdIcon, _osdText;
+
+    /// <summary>Shows the volume once the change that is under way has been read.</summary>
+    public void ExpectOsd() => _osdUntil = DateTime.UtcNow.AddSeconds(1.5);
+
+    private void ShowOsd(SystemSnapshot reading)
+    {
+        if (DateTime.UtcNow > _osdUntil || reading.Volume is not { } volume || IsPreview) return;
+        _osdUntil = default;
+        if (_osd.Child == null)
+        {
+            _osdIcon = new TextBlock { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            _osdLevel = new PillSlider { Width = 170, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center };
+            _osdText = new TextBlock { FontSize = 13, FontWeight = FontWeights.Bold, Width = 46, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(_osdIcon); row.Children.Add(_osdLevel); row.Children.Add(_osdText);
+            _osd.Child = new Border { CornerRadius = new CornerRadius(24), Padding = new Thickness(18, 10, 18, 10), Margin = new Thickness(8), Child = row, RenderTransform = new TranslateTransform() };
+            _osdHide.Tick += (_, _) => HideOsd();
+        }
+        var shown = (Border)_osd.Child;
+        var fill = ((SolidColorBrush)_fill).Color;
+        shown.Background = Frozen(Color.FromArgb(246, fill.R, fill.G, fill.B));
+        shown.BorderBrush = _accent; shown.BorderThickness = new Thickness(Math.Max(1, _settings.BorderWidth));
+        _osdIcon!.Foreground = _accent; _osdText!.Foreground = _text;
+        _osdLevel!.Fill = _accent; _osdLevel.Knob = _text;
+        var text = ((SolidColorBrush)_text).Color;
+        _osdLevel.Track = Frozen(Color.FromArgb(50, text.R, text.G, text.B));
+        _osdIcon.Text = reading.Muted ? "\uE74F" : volume < 34 ? "\uE993" : volume < 67 ? "\uE994" : "\uE995";
+        _osdText.Text = reading.Muted ? "Muted" : $"{volume}%";
+        _osdLevel.Value = reading.Muted ? 0 : volume / 100.0;
+        if (!_osd.IsOpen)
+        {
+            shown.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            _osd.PlacementTarget = _bar;
+            _osd.Placement = _settings.Edge == TopBarEdge.Bottom ? PlacementMode.Top : PlacementMode.Bottom;
+            _osd.HorizontalOffset = (_bar.ActualWidth - shown.DesiredSize.Width) / 2;
+            _osd.IsOpen = true;
+            if (Moves)
+            {
+                var ease = new System.Windows.Media.Animation.QuinticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                shown.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+                ((TranslateTransform)shown.RenderTransform).BeginAnimation(TranslateTransform.YProperty,
+                    new System.Windows.Media.Animation.DoubleAnimation(_settings.Edge == TopBarEdge.Bottom ? 12 : -12, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
+            }
+        }
+        _osdHide.Stop(); _osdHide.Start();
+    }
+
+    private void HideOsd()
+    {
+        _osdHide.Stop();
+        if (_osd.Child is not Border shown || !_osd.IsOpen) return;
+        if (!Moves) { _osd.IsOpen = false; return; }
+        var fade = new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(220));
+        fade.Completed += (_, _) => { if (!_osdHide.IsEnabled) _osd.IsOpen = false; };
+        shown.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>Asks for a password over the Wi-Fi panel, keeping the panel open meanwhile.</summary>
+    private async Task<string?> AskWifiPassword(string network)
+    {
+        if (_popup.Child is not Border { Child: FrameworkElement panel } || PresentationSource.FromVisual(panel) is not { CompositionTarget: { } target }) return null;
+        var center = target.TransformFromDevice.Transform(panel.PointToScreen(new System.Windows.Point(panel.ActualWidth / 2, panel.ActualHeight / 2)));
+        var fill = ((SolidColorBrush)_fill).Color;
+        _holdPopup = true;
+        try { return await WifiPasswordCard.AskAsync(network, center, _text, _accent, _ink, Color.FromRgb(fill.R, fill.G, fill.B)); }
+        finally { _holdPopup = false; }
+    }
+    private readonly HashSet<BarFrame> _pillHover = new(), _pilled = new();
+
+    /// <summary>The modules serpantinum draws as buttons of their own.</summary>
+    private static bool Pilled(BarModuleKind kind) => kind is BarModuleKind.Bluetooth or BarModuleKind.Wifi or BarModuleKind.Volume or BarModuleKind.Microphone
+        or BarModuleKind.Battery or BarModuleKind.Keyboard or BarModuleKind.KeepAwake or BarModuleKind.Focus;
+
+    /// <summary>Whether a pill is lit: filled with the accent and written in dark, bold letters.</summary>
+    private bool Active(BarModuleKind kind) => kind switch
+    {
+        BarModuleKind.Bluetooth => _connections?.Bluetooth == true,
+        BarModuleKind.Wifi => _connections?.Network != null,
+        BarModuleKind.Microphone => _connections?.MicMuted == false,
+        BarModuleKind.Volume => _reading is { Volume: > 0, Muted: false },
+        BarModuleKind.KeepAwake => _awake,
+        BarModuleKind.Focus => _focusEnds != null || _focusDone,
+        _ => false
+    };
+
+    /// <summary>Dresses each pill of a kind again, after what it shows has changed.</summary>
+    private void DressPills(BarModuleKind kind)
+    {
+        foreach (var view in Of(kind)) if (_pilled.Contains(view.Frame)) DressPill(view, view.Frame.IsMouseOver);
+    }
+
+    /// <summary>
+    /// Bluetooth is a button of its own, as in serpantinum: filled with the accent and dark, bold words while on,
+    /// a quiet one while off, and a little lighter under the pointer. The color eases between them.
+    /// </summary>
+    private void DressPill(View view, bool hovered)
+    {
+        var kind = view.Module.Kind;
+        var on = Active(kind);
+        var accent = ((SolidColorBrush)_accent).Color;
+        var text = ((SolidColorBrush)_text).Color;
+        var fill = on ? accent : Color.FromArgb(46, text.R, text.G, text.B);
+        if (hovered) fill = Lighter(fill, on ? 1.15 : 1.6);
+        var frame = view.Frame;
+        if (kind == BarModuleKind.Battery) FillBattery(frame, fill);
+        else if (frame.Background is not SolidColorBrush { IsFrozen: false } brush) frame.Background = new SolidColorBrush(fill);
+        else if (brush.Color != fill)
+        {
+            if (Moves) brush.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(fill, TimeSpan.FromMilliseconds(150)));
+            else { brush.BeginAnimation(SolidColorBrush.ColorProperty, null); brush.Color = fill; }
+        }
+        frame.CornerRadius = new CornerRadius(Math.Max(6, Math.Min(_settings.CornerRadius - 2, 14)));
+        frame.BorderThickness = new Thickness(0);
+        frame.Padding = new Thickness(11, 0, 12, 0);
+        // Inside the bar's own height, so it reads as a button on the bar.
+        var inset = Math.Max(2, Math.Round((FullHeight - _bar.Padding.Top - _bar.Padding.Bottom) * .12));
+        frame.Margin = new Thickness(2, inset, 2, inset);
+        var ink = on ? _ink : _text;
+        if (view.Text != null) { view.Text.Foreground = ink; view.Text.FontWeight = FontWeights.Bold; }
+        if (view.Icon != null) { view.Icon.Foreground = ink; view.Icon.Opacity = on || kind is BarModuleKind.Battery or BarModuleKind.Keyboard ? 1 : .7; }
+    }
+
+    /// <summary>
+    /// The battery pill fills from the left as far as the charge, in the accent, or yellow and then red when it runs low,
+    /// easing to a new level as serpantinum's does.
+    /// </summary>
+    private void FillBattery(BarFrame frame, Color empty)
+    {
+        var level = Math.Clamp((_reading?.Battery ?? 0) / 100.0, 0, 1);
+        var accent = ((SolidColorBrush)_accent).Color;
+        var tone = _reading is { Charging: true } ? accent : level <= .15 ? Color.FromRgb(232, 106, 98) : level <= .3 ? Color.FromRgb(236, 190, 90) : accent;
+        var full = Color.FromArgb(150, tone.R, tone.G, tone.B);
+        if (frame.Background is not LinearGradientBrush { IsFrozen: false, GradientStops.Count: 4 } brush)
+        {
+            frame.Background = new LinearGradientBrush(new GradientStopCollection
+            {
+                new(full, 0), new(full, level), new(empty, level), new(empty, 1)
+            }, new System.Windows.Point(0, .5), new System.Windows.Point(1, .5));
+            return;
+        }
+        var stops = brush.GradientStops;
+        stops[0].Color = stops[1].Color = full; stops[2].Color = stops[3].Color = empty;
+        foreach (var stop in new[] { stops[1], stops[2] })
+        {
+            if (Math.Abs(stop.Offset - level) < .001) continue;
+            if (Moves) stop.BeginAnimation(GradientStop.OffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(level, TimeSpan.FromMilliseconds(600))
+                { EasingFunction = new System.Windows.Media.Animation.QuinticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut } });
+            else { stop.BeginAnimation(GradientStop.OffsetProperty, null); stop.Offset = level; }
+        }
+    }
+
+    private static Color Lighter(Color color, double by) => Color.FromArgb(color.A,
+        (byte)Math.Min(255, color.R + (255 - color.R) * (by - 1)), (byte)Math.Min(255, color.G + (255 - color.G) * (by - 1)), (byte)Math.Min(255, color.B + (255 - color.B) * (by - 1)));
+
+    private static void Open(string link)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) { Logger.Warn($"{link} could not be opened: {ex.Message}"); }
+    }
+
+    public void UpdateConnections(ConnectionSnapshot reading)
+    {
+        _connections = reading;
+        ShowConnections();
+        // An open system panel shows a switch's new state as soon as Windows reports it.
+        OpenPanel<SystemPanel>()?.ShowToggles();
+    }
+
+    private void ShowConnections()
+    {
+        if (_connections is not { } reading) return;
+        Set(BarModuleKind.Wifi, true, reading.Network ?? "Offline");
+        foreach (var view in Of(BarModuleKind.Wifi))
+        {
+            // Segoe's Wi-Fi glyphs go from one bar to full; a wire for a cable.
+            if (view.Icon != null && view.Module.Icon.Length == 0)
+                view.Icon.Text = reading.Network == null ? "\uF384" : !reading.Wireless ? "\uE839" : reading.Bars switch { <= 1 => "\uE872", 2 => "\uE873", 3 => "\uE874", _ => "\uE701" };
+            view.Frame.ToolTip = reading.Network == null ? "Not connected; click for networks" : reading.Wireless ? $"{reading.Network}, signal {reading.Bars} of 5; click for networks" : "Connected by cable";
+        }
+        Set(BarModuleKind.Microphone, reading.MicMuted.HasValue, reading.MicMuted == true ? "Muted" : "On");
+        foreach (var view in Of(BarModuleKind.Microphone))
+        {
+            if (view.Icon != null && view.Module.Icon.Length == 0) view.Icon.Text = reading.MicMuted == true ? "\uF781" : "\uE720";
+            view.Frame.ToolTip = reading.MicMuted == true ? "The microphone is muted; click to unmute" : "Click to mute the microphone";
+        }
+        var device = reading.Device is { Length: > 18 } named ? named[..17].TrimEnd() + "…" : reading.Device;
+        Set(BarModuleKind.Bluetooth, reading.Bluetooth.HasValue, reading.Bluetooth != true ? "Off" : device ?? "On");
+        foreach (var view in Of(BarModuleKind.Bluetooth))
+        {
+            if (view.Icon != null && view.Module.Icon.Length == 0)
+                view.Icon.Text = reading.Bluetooth != true || reading.Device == null ? "\uE702" : BluetoothPanel.Glyph(reading.Kind);
+            view.Frame.ToolTip = reading.Bluetooth != true ? "Bluetooth is off; click for your devices, right-click for settings"
+                : reading.Devices == 0 ? "Bluetooth is on, nothing connected; click for your devices, right-click for settings"
+                : $"{reading.Device}{(reading.Devices > 1 ? $" and {reading.Devices - 1} more" : "")} connected; click for your devices, right-click for settings";
+            if (_pilled.Contains(view.Frame)) DressPill(view, view.Frame.IsMouseOver);
+        }
+        DressPills(BarModuleKind.Wifi); DressPills(BarModuleKind.Microphone);
+        OpenPanel<BluetoothPanel>()?.Update(reading);
+        UpdateSections();
+    }
+
+    // Shared by every screen's bar, like keep awake.
+    private static DateTime? _focusEnds;
+    private static int _focusMinutes = 25;
+    private static bool _focusDone;
+    private static event Action? FocusChanged;
+
+    private void StartFocus(bool on)
+    {
+        _focusEnds = on ? DateTime.Now.AddMinutes(_focusMinutes) : null;
+        _focusDone = false;
+        FocusChanged?.Invoke();
+    }
+
+    private void ChangeFocus(int minutes)
+    {
+        _focusMinutes = Math.Clamp(_focusMinutes + minutes, 5, 120);
+        if (_focusEnds != null) _focusEnds = _focusEnds.Value.AddMinutes(minutes);
+        FocusChanged?.Invoke();
+    }
+
+    /// <summary>Keeps a running focus timer on time while the rest of the bar rests, so it still says when it is over.</summary>
+    internal void TickFocus() { if (_focusEnds != null) ShowFocus(); }
+
+    private void ShowFocus()
+    {
+        var now = DateTime.Now;
+        if (_focusEnds is { } ends && now >= ends)
+        {
+            _focusEnds = null; _focusDone = true;
+            if (!IsPreview) System.Media.SystemSounds.Asterisk.Play();
+        }
+        var left = _focusEnds is { } end ? end - now : TimeSpan.Zero;
+        var text = _focusEnds != null ? $"{(int)left.TotalMinutes}:{left.Seconds:00}" : _focusDone ? "Done" : $"{_focusMinutes}m";
+        Set(BarModuleKind.Focus, true, text);
+        foreach (var view in Of(BarModuleKind.Focus))
+        {
+            if (view.Text != null)
+            {
+                if (_pilled.Contains(view.Frame)) DressPill(view, view.Frame.IsMouseOver);
+                else if (_focusEnds != null || _focusDone) view.Text.Foreground = _wallpaperAccent; else view.Text.ClearValue(TextBlock.ForegroundProperty);
+            }
+            view.Frame.ToolTip = _focusEnds != null ? "Focusing; click to stop, scroll to add or take five minutes"
+                : $"Click to focus for {_focusMinutes} minutes; scroll to change it";
+            AutomationProperties.SetItemStatus(view.Frame, _focusEnds != null ? "On" : "Off");
+        }
+    }
+
+    private void ShowAwake()
+    {
+        Set(BarModuleKind.KeepAwake, true, _awake ? "Awake" : "Off");
+        foreach (var view in Of(BarModuleKind.KeepAwake))
+        {
+            if (view.Icon != null) view.Icon.Opacity = _awake ? 1 : .55;
+            view.Frame.ToolTip = _awake ? "Keeping the computer awake; click to let it sleep again" : "Click to keep the computer and screen awake";
+            AutomationProperties.SetItemStatus(view.Frame, _awake ? "On" : "Off");
+            if (_pilled.Contains(view.Frame)) DressPill(view, view.Frame.IsMouseOver);
+        }
+        UpdateSections();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetKeyboardLayout(uint thread);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    private IntPtr _typingIn;
+
+    /// <summary>The layout of the window being typed in; the bar itself never is.</summary>
+    private void ShowLayout()
+    {
+        if (!_settings.Shows(BarModuleKind.Keyboard)) return;
+        var window = NativeMethods.GetForegroundWindow();
+        var thread = NativeMethods.GetWindowThreadProcessId(window, out var process);
+        if (window != IntPtr.Zero && process != Environment.ProcessId) _typingIn = window;
+        else thread = _typingIn == IntPtr.Zero ? 0 : NativeMethods.GetWindowThreadProcessId(_typingIn, out _);
+        var language = (int)((long)GetKeyboardLayout(thread) & 0xFFFF);
+        string name;
+        try { name = language == 0 ? "" : new CultureInfo(language).TwoLetterISOLanguageName.ToUpperInvariant(); }
+        catch (CultureNotFoundException) { name = $"{language:X4}"; }
+        Set(BarModuleKind.Keyboard, name.Length > 0, name);
+    }
+
+    private void NextLayout()
+    {
+        const uint languageChangeRequest = 0x0050;
+        if (_typingIn != IntPtr.Zero) _ = PostMessage(_typingIn, languageChangeRequest, IntPtr.Zero, (IntPtr)1); // HKL_NEXT
+        Dispatcher.BeginInvoke(ShowLayout, System.Windows.Threading.DispatcherPriority.Background);
     }
 
     private void OpenCalendar(FrameworkElement target) => TogglePopup(target, () => new CalendarWidgetView(PopupWidget(DesktopWidgetKind.Calendar, 260, 270)), 260, 270);
@@ -997,8 +1563,8 @@ internal sealed class TopBarWindow : Window
     private void TogglePopup(FrameworkElement target, Func<FrameworkElement> create, double width, double height, bool padded = true)
     {
         var open = _popup.IsOpen && _popup.PlacementTarget == target;
+        if (open) { FadePopup(); return; }
         ClosePopup();
-        if (open) return;
         var content = create();
         content.Width = padded ? width - 32 : width; content.Height = padded ? height - 32 : height;
         var look = Look(new Dictionary<string, string>(), new BarElement("popup"));
@@ -1014,6 +1580,166 @@ internal sealed class TopBarWindow : Window
         _popup.Placement = _settings.Edge == TopBarEdge.Bottom ? PlacementMode.Top : PlacementMode.Bottom;
         _popup.IsOpen = true;
         _popupClose.Start();
+        GrowPopup((Border)_popup.Child);
+    }
+
+    /// <summary>
+    /// Shows another panel in the open popup without closing it: the new one slides in from the side it comes from while the
+    /// popup eases to its size, so the system panel and a switch's own panel feel like two pages of one place.
+    /// </summary>
+    /// <param name="back">Going back to the system panel; otherwise on to a switch's panel, which gets a way back.</param>
+    private void SwapPopup(Func<FrameworkElement> create, double width, double height, bool padded, bool back)
+    {
+        if (!_popup.IsOpen || _popup.Child is not Border shown) return;
+        _awayTicks = 0;
+        var content = create();
+        content.Width = padded ? width - 32 : width; content.Height = padded ? height - 32 : height;
+        var page = back ? content : WithWayBack(content, padded);
+        var from = new System.Windows.Size(shown.ActualWidth, shown.ActualHeight);
+        shown.BeginAnimation(WidthProperty, null); shown.BeginAnimation(HeightProperty, null);
+        shown.Width = shown.Height = double.NaN;
+        shown.Padding = new Thickness(padded ? 16 : 0);
+        shown.Child = page;
+        if (!Moves) return;
+        shown.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var to = new System.Windows.Size(shown.DesiredSize.Width - shown.Margin.Left - shown.Margin.Right, shown.DesiredSize.Height - shown.Margin.Top - shown.Margin.Bottom);
+        var speed = Math.Max(.25, _settings.AnimationSpeed);
+        var time = TimeSpan.FromMilliseconds(300 / speed);
+        var ease = new System.Windows.Media.Animation.QuinticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        // Clipped while it changes size, so the new page never shows outside it.
+        shown.ClipToBounds = true;
+        var grow = new System.Windows.Media.Animation.DoubleAnimation(from.Width, to.Width, time) { EasingFunction = ease, FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop };
+        grow.Completed += (_, _) => { if (_popup.Child == shown) shown.ClipToBounds = false; };
+        shown.BeginAnimation(WidthProperty, grow);
+        shown.BeginAnimation(HeightProperty, new System.Windows.Media.Animation.DoubleAnimation(from.Height, to.Height, time) { EasingFunction = ease, FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop });
+        var slide = new TranslateTransform(back ? -36 : 36, 0);
+        page.RenderTransform = slide;
+        slide.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(0, time) { EasingFunction = ease });
+        page.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220 / speed)) { EasingFunction = ease });
+    }
+
+    /// <summary>The panel of this kind open in the popup, on its own or as a page with a way back.</summary>
+    private T? OpenPanel<T>() where T : FrameworkElement => _popup.Child switch
+    {
+        Border { Child: T panel } => panel,
+        Border { Child: DockPanel page } => page.Children.OfType<T>().FirstOrDefault(),
+        _ => null
+    };
+
+    /// <summary>A switch's own panel, with a way back to the system panel above it.</summary>
+    private FrameworkElement WithWayBack(FrameworkElement content, bool padded)
+    {
+        var words = new StackPanel { Orientation = Orientation.Horizontal };
+        words.Children.Add(new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 8, 0) });
+        words.Children.Add(new TextBlock { Text = "System", FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var color = ((SolidColorBrush)_text).Color;
+        var faint = Frozen(Color.FromArgb(34, color.R, color.G, color.B));
+        var button = new Border
+        {
+            Child = words, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 5, 14, 5), Cursor = Cursors.Hand, Background = faint,
+            HorizontalAlignment = HorizontalAlignment.Left, ToolTip = "Back to the system panel",
+            Margin = padded ? new Thickness(0, 0, 0, 10) : new Thickness(14, 14, 0, 0)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, "Back");
+        button.MouseEnter += (_, _) => button.Background = Frozen(Color.FromArgb(64, color.R, color.G, color.B));
+        button.MouseLeave += (_, _) => button.Background = faint;
+        button.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            Dispatcher.BeginInvoke(() => SwapPopup(CreateSystemPanel, SystemPanel.PanelWidth, SystemPanel.PanelHeight, padded: true, back: true));
+        };
+        var page = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(button, Dock.Top);
+        page.Children.Add(button); page.Children.Add(content);
+        return page;
+    }
+
+    /// <summary>
+    /// Whether the pointer is between the module and its popup: the gap below the bar, the popup's own see-through edge, or
+    /// the neighbouring modules a popup wider than its module hangs under. Crossing those must not close it.
+    /// </summary>
+    private bool MouseOnTheWayToPopup()
+    {
+        if (_popup.Child is not FrameworkElement shown || _popup.PlacementTarget is not FrameworkElement target) return false;
+        var area = OnScreen(shown, shown.Margin);
+        if (area == null || OnScreen(target, default) is not { } module) return false;
+        var mouse = System.Windows.Forms.Control.MousePosition;
+        // The popup and its module as one rectangle, so the strip that joins them counts too.
+        return Rect.Union(area.Value, module).Contains(new System.Windows.Point(mouse.X, mouse.Y));
+    }
+
+    /// <summary>Where an element is in screen pixels, grown by its margin; null when it is not on screen.</summary>
+    private static Rect? OnScreen(FrameworkElement element, Thickness margin)
+    {
+        if (PresentationSource.FromVisual(element) is not { CompositionTarget: { } target }) return null;
+        var scale = target.TransformToDevice;
+        var corner = element.PointToScreen(new System.Windows.Point(0, 0));
+        var far = element.PointToScreen(new System.Windows.Point(element.ActualWidth, element.ActualHeight));
+        var area = new Rect(corner, far);
+        area = new Rect(area.X - margin.Left * scale.M11, area.Y - margin.Top * scale.M22,
+            area.Width + (margin.Left + margin.Right) * scale.M11, area.Height + (margin.Top + margin.Bottom) * scale.M22);
+        return area;
+    }
+
+    private bool Moves => _settings.AnimationsEnabled && SystemParameters.ClientAreaAnimation && !IsPreview;
+
+    /// <summary>Grows a popup out of the bar with a little overshoot, and fades it in faster still, as serpantinum's do.</summary>
+    private void GrowPopup(Border shown)
+    {
+        if (!Moves) return;
+        var speed = Math.Max(.25, _settings.AnimationSpeed);
+        var scale = new ScaleTransform(.9, .82);
+        shown.RenderTransformOrigin = new System.Windows.Point(.5, _settings.Edge == TopBarEdge.Bottom ? 1 : 0);
+        shown.RenderTransform = scale;
+        var grow = new System.Windows.Media.Animation.BackEase { Amplitude = .28, EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        var time = TimeSpan.FromMilliseconds(380 / speed);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(1, time) { EasingFunction = grow });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(1, time) { EasingFunction = grow });
+        shown.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150 / speed)));
+    }
+
+    /// <summary>Closes the popup quickly, shrinking it back toward the bar.</summary>
+    private void FadePopup()
+    {
+        if (_popup.Child is not Border shown || !Moves || shown.RenderTransform is not ScaleTransform scale) { ClosePopup(); return; }
+        _popupClose.Stop();
+        shown.IsHitTestVisible = false;
+        var time = TimeSpan.FromMilliseconds(170 / Math.Max(.25, _settings.AnimationSpeed));
+        var shrink = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseIn };
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(.94, time) { EasingFunction = shrink });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(.9, time) { EasingFunction = shrink });
+        var fade = new System.Windows.Media.Animation.DoubleAnimation(0, time) { EasingFunction = shrink };
+        fade.Completed += (_, _) => { if (_popup.Child == shown) ClosePopup(); };
+        shown.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>A module leans toward the pointer and dips when pressed, easing every way.</summary>
+    private void Spring(FrameworkElement frame)
+    {
+        var scale = new ScaleTransform();
+        frame.RenderTransformOrigin = new System.Windows.Point(.5, .5);
+        frame.RenderTransform = scale;
+        void To(double size, double ms)
+        {
+            if (!Moves) { scale.BeginAnimation(ScaleTransform.ScaleXProperty, null); scale.BeginAnimation(ScaleTransform.ScaleYProperty, null); return; }
+            var ease = new System.Windows.Media.Animation.QuinticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            var time = TimeSpan.FromMilliseconds(ms / Math.Max(.25, _settings.AnimationSpeed));
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(size, time) { EasingFunction = ease });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(size, time) { EasingFunction = ease });
+        }
+        frame.MouseEnter += (_, _) => To(1.05, 260);
+        frame.MouseLeave += (_, _) => To(1, 320);
+        // Held while pressed, so letting go just past the dipped edge still counts as a click on it.
+        frame.PreviewMouseLeftButtonDown += (_, _) => { To(.96, 110); frame.CaptureMouse(); };
+        frame.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            var at = e.GetPosition(frame);
+            var inside = at.X >= -4 && at.Y >= -4 && at.X <= frame.ActualWidth + 4 && at.Y <= frame.ActualHeight + 4;
+            if (frame.IsMouseCaptured) frame.ReleaseMouseCapture();
+            // Let go well away from it, a press is taken back, as with any button.
+            if (!inside) e.Handled = true;
+            To(inside ? 1.05 : 1, 420);
+        };
     }
 
     internal void ClosePopup()
@@ -1028,7 +1754,8 @@ internal sealed class TopBarWindow : Window
     {
         BarModuleKind.Cpu => "\uE950", BarModuleKind.Memory => "\uE964", BarModuleKind.Disk => "\uEDA2", BarModuleKind.Network => "\uE968",
         BarModuleKind.Volume => "\uE767", BarModuleKind.Battery => "\uE83F", BarModuleKind.Uptime => "\uE823", BarModuleKind.Weather => "☀",
-        BarModuleKind.Wallpaper => "\uE8B9", _ => ""
+        BarModuleKind.Wallpaper => "\uE8B9", BarModuleKind.ScreenTime => "\uE916", BarModuleKind.KeepAwake => "\uE706", BarModuleKind.Keyboard => "\uE765",
+        BarModuleKind.Wifi => "\uE701", BarModuleKind.Microphone => "\uE720", BarModuleKind.Bluetooth => "\uE702", BarModuleKind.Focus => "\uE7C1", BarModuleKind.System => "\uE713", _ => ""
     };
 
     private void BuildWorkspaces()
@@ -1228,6 +1955,7 @@ internal sealed class TopBarWindow : Window
         Set(BarModuleKind.Clock, true, Format(now, _settings.ClockFormat, usual));
         Set(BarModuleKind.Date, true, Format(now, _settings.DateFormat, "ddd d MMM"));
         foreach (var view in Of(BarModuleKind.Island)) ((BarIsland)view.Content).UpdateClock(Format(now, _settings.ClockFormat, _settings.Use24Hour ? "HH:mm" : "h:mm tt"));
+        ShowLayout(); ShowFocus();
     }
 
     /// <summary>A module that its style hides stays hidden.</summary>
@@ -1305,11 +2033,14 @@ internal sealed class TopBarWindow : Window
         Set(BarModuleKind.Uptime, true, SystemSnapshot.Duration(reading.Uptime), "Up");
         Set(BarModuleKind.Volume, reading.Volume.HasValue, reading.Muted ? "Muted" : $"{reading.Volume}%", reading.Muted ? "" : "Vol");
         foreach (var view in Of(BarModuleKind.Volume)) if (view.Icon != null && view.Module.Icon.Length == 0) view.Icon.Text = reading.Muted ? "\uE74F" : "\uE767";
+        DressPills(BarModuleKind.Volume);
+        ShowOsd(reading);
         Set(BarModuleKind.Battery, reading.Battery.HasValue, $"{reading.Battery}%", reading.Charging ? "⚡" : "Bat");
         foreach (var view in Of(BarModuleKind.Battery))
         {
             if (view.Icon != null && view.Module.Icon.Length == 0) view.Icon.Text = reading.Charging ? "\uE83E" : "\uE83F";
-            if (!reading.Charging && reading.Battery <= 20) view.Text!.Foreground = Frozen(Color.FromRgb(208, 138, 134)); else view.Text!.ClearValue(TextBlock.ForegroundProperty);
+            if (_pilled.Contains(view.Frame)) DressPill(view, view.Frame.IsMouseOver);
+            else if (!reading.Charging && reading.Battery <= 20) view.Text!.Foreground = Frozen(Color.FromRgb(208, 138, 134)); else view.Text!.ClearValue(TextBlock.ForegroundProperty);
         }
         UpdateSections();
     }

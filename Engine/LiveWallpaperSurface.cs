@@ -39,6 +39,11 @@ internal sealed class LiveWallpaperSurface : IDisposable
     private WallpaperForm _form = null!;
     private System.Drawing.Graphics? _graphics;
     private MediaPlayer? _player;
+    // Videos play on the GPU when the machine can; _player and the render timer are the CPU fallback.
+    private GpuVideoRenderer? _gpu;
+    // GIF and CPU-decoded frames are shown through a swap chain too; plain GDI only if that fails.
+    private LiveSwapChain? _sink;
+    private bool _sinkFailed;
     private DrawingVisual? _visual;
     private DispatcherTimer? _renderTimer;
     private DispatcherTimer? _gifTimer;
@@ -77,11 +82,15 @@ internal sealed class LiveWallpaperSurface : IDisposable
             SetStyle(System.Windows.Forms.ControlStyles.Opaque, true);
         }
 
+        /// <summary>Runs on the surface thread after the window followed a display change.</summary>
+        public Action? DisplayChanged { get; set; }
+
         protected override void WndProc(ref System.Windows.Forms.Message m)
         {
             if (m.Msg == NativeMethods.WM_DISPLAYCHANGE && IsHandleCreated)
             {
                 DesktopLayer.RepositionForDisplayChange(Handle);
+                DisplayChanged?.Invoke();
             }
             base.WndProc(ref m);
         }
@@ -176,10 +185,52 @@ internal sealed class LiveWallpaperSurface : IDisposable
         {
             LoadGifFrames(_mediaPath);
         }
-        else
+        else if (!TryOpenGpuVideo())
         {
             OpenVideo(_mediaPath);
         }
+    }
+
+    private bool TryOpenGpuVideo()
+    {
+        if (!NativeMethods.GetClientRect(_form.Handle, out var client))
+        {
+            return false;
+        }
+        var dispatcher = _dispatcher;
+        _gpu = GpuVideoRenderer.Start(_form.Handle, client.Right - client.Left, client.Bottom - client.Top, _mediaPath, _fit, _muted,
+            onFailed: (_, shown) => dispatcher?.BeginInvoke(() => FallBackFromGpu(shown)));
+        if (_gpu == null)
+        {
+            return false;
+        }
+        _form.DisplayChanged = () =>
+        {
+            if (_gpu != null && NativeMethods.GetClientRect(_form.Handle, out var rect))
+            {
+                _gpu.Resize(rect.Right - rect.Left, rect.Bottom - rect.Top);
+            }
+        };
+        return true;
+    }
+
+    /// <summary>The GPU renderer gave up: before its first frame the CPU renderer takes over, after it the surface closes.</summary>
+    private void FallBackFromGpu(bool shown)
+    {
+        _gpu?.Dispose();
+        _gpu = null;
+        _form.DisplayChanged = null;
+        if (_closed)
+        {
+            return;
+        }
+        if (shown)
+        {
+            ShutdownSurface();
+            return;
+        }
+        Logger.Info("Playing the live wallpaper with the CPU renderer.");
+        OpenVideo(_mediaPath);
     }
 
     private void OpenVideo(string path)
@@ -290,6 +341,13 @@ internal sealed class LiveWallpaperSurface : IDisposable
             return;
         }
         var covered = DesktopLayer.IsDesktopCovered();
+        if (_gpu != null)
+        {
+            // Idempotent, so it also catches a desktop already covered when playback started.
+            _desktopCovered = covered;
+            if (covered) _gpu.Pause(); else _gpu.Resume();
+            return;
+        }
         if (covered == _desktopCovered && covered)
         {
             return; // still covered — stay paused, no log spam
@@ -444,7 +502,46 @@ internal sealed class LiveWallpaperSurface : IDisposable
         _presentGfx.DrawImage(
             frame,
             new System.Drawing.RectangleF((float)dest.X, (float)dest.Y, (float)dest.Width, (float)dest.Height));
-        _graphics.DrawImageUnscaled(_presentBmp, 0, 0);
+        if (!ShowThroughSwapChain(_presentBmp))
+        {
+            _graphics.DrawImageUnscaled(_presentBmp, 0, 0);
+        }
+    }
+
+    private bool ShowThroughSwapChain(System.Drawing.Bitmap picture)
+    {
+        if (_sinkFailed || _gpu != null)
+        {
+            return false;
+        }
+        try
+        {
+            if (_sink == null)
+            {
+                _sink = new LiveSwapChain(_form.Handle, picture.Width, picture.Height, video: false);
+                Logger.Info("Live wallpaper frames are shown through a DirectComposition swap chain.");
+            }
+            _sink.Resize(picture.Width, picture.Height);
+            var data = picture.LockBits(new System.Drawing.Rectangle(0, 0, picture.Width, picture.Height), ImageLockMode.ReadOnly, GdiPixelFormat.Format32bppPArgb);
+            try
+            {
+                _sink.Upload(data.Scan0, data.Stride);
+            }
+            finally
+            {
+                picture.UnlockBits(data);
+            }
+            _sink.Present().CheckError();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Showing live wallpaper frames through a swap chain failed; painting with GDI instead: " + ex.Message);
+            _sinkFailed = true;
+            _sink?.Dispose();
+            _sink = null;
+            return false;
+        }
     }
 
     private System.Windows.Rect ComputeDestRect(int cw, int ch, int srcW, int srcH)
@@ -609,6 +706,10 @@ internal sealed class LiveWallpaperSurface : IDisposable
     private void ShutdownSurface()
     {
         _closed = true;
+        _gpu?.Dispose();
+        _gpu = null;
+        _sink?.Dispose();
+        _sink = null;
         _renderTimer?.Stop();
         _renderTimer = null;
         _gifTimer?.Stop();
@@ -630,6 +731,10 @@ internal sealed class LiveWallpaperSurface : IDisposable
     private void DisposeCore()
     {
         _closed = true;
+        _gpu?.Dispose();
+        _gpu = null;
+        _sink?.Dispose();
+        _sink = null;
         _renderTimer?.Stop();
         _renderTimer = null;
         _gifTimer?.Stop();

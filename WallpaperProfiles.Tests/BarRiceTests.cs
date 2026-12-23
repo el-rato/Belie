@@ -304,7 +304,7 @@ public sealed class BarRiceTests : IDisposable
     public void Deck_LaysCardsOutAroundTheChosenOne()
     {
         var card = new Size(760, 400);
-        foreach (var layout in new[] { SwitcherLayout.Slanted, SwitcherLayout.Carousel, SwitcherLayout.Filmstrip })
+        foreach (var layout in new[] { SwitcherLayout.Carousel, SwitcherLayout.Filmstrip, SwitcherLayout.Depth, SwitcherLayout.Sandy })
         {
             var look = SwitcherLook.From(new AppSettings { SwitcherLayout = layout });
             var middle = SwitcherDeck.Place(look, 0, card);
@@ -316,7 +316,7 @@ public sealed class BarRiceTests : IDisposable
                 Assert.True(places[i].Scale <= places[i - 1].Scale); Assert.True(places[i].Opacity <= places[i - 1].Opacity);
                 Assert.Equal(-places[i].X, SwitcherDeck.Place(look, -i, card).X, 6);
             }
-            Assert.Equal(0, places[3].Opacity, 6);
+            Assert.Equal(0, SwitcherDeck.Place(look, look.Reach + 1, card).Opacity, 6);
             // Nothing jumps on the way from one card to the next.
             for (var step = 0d; step < 2.9; step += .05)
             {
@@ -326,4 +326,21 @@ public sealed class BarRiceTests : IDisposable
             }
         }
     }
+
+    [Fact]
+    public void Fan_GivesTheChosenWallpaperAWideWedgeAndTheOthersNarrowOnes()
+    {
+        var (upper, lower) = SwitcherFan.Angles(0);
+        Assert.InRange(upper - lower, 30, 38); // The chosen one: about a third of the half circle.
+        var (nextUpper, nextLower) = SwitcherFan.Angles(1);
+        Assert.Equal(lower, nextUpper, 6); // Wedges meet without a gap.
+        Assert.InRange(nextUpper - nextLower, 6, 10);
+        Assert.True(SwitcherFan.Angles(-1).Lower == upper);
+        // Turning is smooth: halfway between two wallpapers, both wedges are between narrow and wide.
+        var half = SwitcherFan.Angles(.5);
+        Assert.InRange(half.Upper - half.Lower, nextUpper - nextLower, upper - lower);
+        for (var steps = -3d; steps < 3; steps += .05)
+            Assert.True(SwitcherFan.Turn(steps + .05) > SwitcherFan.Turn(steps), $"{steps}");
+    }
+
 }

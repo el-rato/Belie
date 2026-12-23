@@ -28,6 +28,8 @@ internal static class SubjectModel
     private static readonly ConcurrentQueue<string> Waiting = new();
     private static readonly ConcurrentDictionary<string, byte> Queued = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object Gate = new();
+    /// <summary>Guards starting the worker, apart from the model itself.</summary>
+    private static readonly object WorkerGate = new();
     private static Thread? _worker;
     private static InferenceSession? _session;
     private static bool _onGpu;
@@ -108,7 +110,9 @@ internal static class SubjectModel
             if (!WallpaperEngine.IsImageFile(path) || !File.Exists(path) || Cached(path) != null || !Queued.TryAdd(path, 0)) continue;
             Waiting.Enqueue(path);
         }
-        lock (Gate)
+        // Not the model's own lock, which it holds for seconds while it cuts a picture out: this is called while a
+        // transition is being prepared, which must not wait for that.
+        lock (WorkerGate)
         {
             if (Waiting.IsEmpty || _worker is { IsAlive: true }) return;
             _worker = new Thread(Work) { IsBackground = true, Name = "SubjectModel", Priority = ThreadPriority.BelowNormal };
@@ -136,11 +140,12 @@ internal static class SubjectModel
             Progress?.Invoke(Waiting.Count);
         }
         // The model holds hundreds of megabytes; nothing needs it until the next picture.
-        lock (Gate)
+        lock (WorkerGate)
         {
             if (!Waiting.IsEmpty) { _worker = new Thread(Work) { IsBackground = true, Name = "SubjectModel", Priority = ThreadPriority.BelowNormal }; _worker.Start(); return; }
-            _session?.Dispose(); _session = null;
+            _worker = null;
         }
+        lock (Gate) { _session?.Dispose(); _session = null; }
         MemoryTrim.Soon();
     }
 
