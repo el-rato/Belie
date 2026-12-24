@@ -1,5 +1,17 @@
 # Belie patch notes
 
+## [5.5.1] - 2026-12-25 - Widgets carry on when the sound fails
+
+### Fixed
+
+- **An error from Windows sound no longer disturbs your widgets.** The music visualizer could show *Object reference not set to an instance of an object* and hold up the other widgets. Its bars now stay flat until the sound is back, and it tries again every few seconds.
+
+### Changed
+
+- **Belie's log says where an error happened,** so problems are easier to trace.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.5.0] - 2026-12-24 - Ready-made looks and a config file for each module and the bar
 
 ### Added
