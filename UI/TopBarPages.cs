@@ -108,7 +108,7 @@ internal sealed partial class TopBarPage : BarSettingsPage
             Hint("Workspaces are off, so their module stays hidden. They can be turned on under Workspaces.");
         Switch("Primary monitor only", "TopBarPrimaryOnly", settings.PrimaryMonitorOnly, (to, value) => to.PrimaryMonitorOnly = value);
         Heading("On the bar");
-        Hint("The arrows move a module along the bar, and on into the next part. Click its name to change how it looks and what it does.");
+        Hint("Click a module for its own settings. Drag it to move it, or onto the bin to take it off the bar.");
         var lists = new[] { settings.Left!, settings.Center!, settings.Right! };
         for (var part = 0; part < 3; part++)
         {
@@ -136,7 +136,7 @@ internal sealed partial class TopBarPage : BarSettingsPage
         ShowModules();
         Bin();
         OnSave(to => (to.Left, to.Center, to.Right) = (Copy(0), Copy(1), Copy(2)));
-        _edited = null; _editor.Children.Clear();
+        _edited = null; Editor(_editor, null);
         Detach(_editor); Add(_editor);
         Heading("Start from a set");
         var sets = new WrapPanel();
@@ -185,128 +185,6 @@ internal sealed partial class TopBarPage : BarSettingsPage
         }
         Add(palettes);
         BuildParts(settings);
-
-        Tab("Clock and music");
-        Switch("24-hour time", "TopBarUse24Hour", settings.Use24Hour, (to, value) => to.Use24Hour = value);
-        FormatPick("Clock", "TopBarClockFormat", settings.ClockFormat, new[] { "HH:mm", "HH:mm:ss", "h:mm tt", "ddd HH:mm", "ddd h:mm tt" },
-            (to, value) => to.ClockFormat = Format(value, "Clock format"), settings.Use24Hour ? DateTime.Now.ToString("HH:mm", CultureInfo.CurrentCulture) : DateTime.Now.ToString("h:mm tt", CultureInfo.CurrentCulture));
-        FormatPick("Date", "TopBarDateFormat", settings.DateFormat, new[] { "ddd d MMM", "dddd d MMMM", "d MMM yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd" },
-            (to, value) => to.DateFormat = Format(value, "Date format"), DateTime.Now.ToString("ddd d MMM", CultureInfo.CurrentCulture));
-        Heading("Music");
-        Pick("Show as", "TopBarMediaStyle", new[] { new Choice<BarMediaStyle>(BarMediaStyle.Cover, "Cover and title"), new(BarMediaStyle.Text, "Title only"), new(BarMediaStyle.Controls, "Cover, title and buttons"), new(BarMediaStyle.CoverOnly, "Cover only") },
-            settings.MediaStyle, (to, value) => to.MediaStyle = value);
-        Slide("Width", "TopBarMediaWidth", 80, 600, 10, settings.MediaWidth, " px", (to, value) => to.MediaWidth = value);
-        Pick("Click", "TopBarMediaClick", new[] { new Choice<BarMediaClick>(BarMediaClick.Player, "Opens the player"), new(BarMediaClick.PlayPause, "Plays or pauses") },
-            settings.MediaClick, (to, value) => to.MediaClick = value);
-        Pick("Player", "TopBarPlayer", Enum.GetValues<NowPlayingLayout>().Select(layout => new Choice<NowPlayingLayout>(layout, PlayerName(layout))),
-            settings.PlayerLayout, (to, value) => to.PlayerLayout = value);
-        Pick("Visualizer", "TopBarVisualizer", Enum.GetValues<SpectrumSkin>().Where(skin => skin is not (SpectrumSkin.Ring or SpectrumSkin.Arc or SpectrumSkin.Radial))
-            .Select(skin => new Choice<SpectrumSkin>(skin, skin.ToString())), settings.VisualizerSkin, (to, value) => to.VisualizerSkin = value);
-        Slide("Visualizer bars", "TopBarVisualizerBars", 3, 64, 1, settings.VisualizerBars, "", (to, value) => to.VisualizerBars = (int)Math.Round(value));
-        Slide("Visualizer width", "TopBarVisualizerWidth", 16, 400, 2, settings.VisualizerWidth, " px", (to, value) => to.VisualizerWidth = value);
-        Heading("Weather");
-        var typed = settings.WeatherPlace.Trim().Length > 0;
-        var allowed = WeatherLocation.Allowed;
-        var from = typed ? WeatherFrom.Place : allowed == true ? WeatherFrom.Here : WeatherFrom.Off;
-        var where = Pick("Weather for", "TopBarWeatherFrom", new[] { new Choice<WeatherFrom>(WeatherFrom.Here, "Where I am"), new(WeatherFrom.Place, "A place I choose"), new(WeatherFrom.Off, "No weather") },
-            from, (to, value) =>
-            {
-                if (value != WeatherFrom.Place) to.WeatherPlace = "";
-                // Only a change made here answers the location question; saving other settings leaves it alone.
-                if (value == from) return;
-                if (value == WeatherFrom.Here) WeatherLocation.Allowed = true;
-                else if (value == WeatherFrom.Off) WeatherLocation.Allowed = false;
-            });
-        var place = Text("Place", "TopBarWeatherPlace", settings.WeatherPlace, (to, value) => { if (((Choice<WeatherFrom>)where.SelectedItem).Value == WeatherFrom.Place) to.WeatherPlace = value; }, "Lisbon", whenDone: true);
-        var placeRow = (FrameworkElement)place.Parent;
-        void ShowPlace() => placeRow.Visibility = ((Choice<WeatherFrom>)where.SelectedItem).Value == WeatherFrom.Place ? Visibility.Visible : Visibility.Collapsed;
-        where.SelectionChanged += (_, _) => ShowPlace();
-        ShowPlace();
-        var fahrenheit = Switch("Fahrenheit", "TopBarFahrenheit", settings.WeatherFahrenheit, (to, value) => to.WeatherFahrenheit = value);
-        // Says straight away what the weather is, or why there is none, and where it shows.
-        var weatherNow = Hint("");
-        AutomationProperties.SetAutomationId(weatherNow, "TopBarWeatherNow");
-        Button addWeather = null!;
-        var checking = 0;
-        addWeather = Press("Add Weather to the bar", "TopBarAddWeather", () => { AddModule(BarModuleKind.Weather, 2); CheckWeather(); });
-        addWeather.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
-        Add(addWeather);
-        async void CheckWeather()
-        {
-            addWeather.Visibility = _modules.SelectMany(list => list).Any(module => module.Kind == BarModuleKind.Weather) ? Visibility.Collapsed : Visibility.Visible;
-            var choice = ((Choice<WeatherFrom>)where.SelectedItem).Value;
-            var shown = addWeather.Visibility == Visibility.Visible ? " It is not on the bar yet." : "";
-            if (choice == WeatherFrom.Off) { weatherNow.Text = "No weather is looked up."; return; }
-            if (choice == WeatherFrom.Place && place.Text.Trim().Length == 0) { weatherNow.Text = "Type a place."; return; }
-            if (choice == WeatherFrom.Here && WeatherLocation.Allowed != true) WeatherLocation.Allowed = true;
-            if (choice == WeatherFrom.Here) WeatherLocation.RetryNow();
-            var ticket = ++checking;
-            weatherNow.Text = "Looking up the weather…";
-            var report = await WeatherSource.GetAsync(choice == WeatherFrom.Place ? place.Text : "", fahrenheit.IsChecked == true);
-            if (ticket != checking) return;
-            weatherNow.Text = report != null ? $"Now {report.Degrees(report.Temperature)}, {WeatherSource.Describe(report.Code).ToLowerInvariant()}, in {report.Place}.{shown}"
-                : choice == WeatherFrom.Here && WeatherLocation.Problem.Length > 0 ? WeatherLocation.Problem
-                : choice == WeatherFrom.Place ? "That place was not found, or there is no connection." : "The weather could not be read. Check the connection.";
-        }
-        where.SelectionChanged += (_, _) => CheckWeather();
-        place.LostKeyboardFocus += (_, _) => CheckWeather();
-        place.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) CheckWeather(); };
-        fahrenheit.Checked += (_, _) => CheckWeather(); fahrenheit.Unchecked += (_, _) => CheckWeather();
-        weatherNow.Loaded += (_, _) => CheckWeather();
-        Hint("Only while weather is shown, Belie sends open-meteo.com the place you chose or, for where you are, your position from Windows rounded to about a kilometre.");
-
-        Tab("Screen time");
-        Hint("Like a phone's digital wellbeing: Belie counts the app in front, once a second, while you use the computer and the Screen time module is on the bar. Time away from the keys and mouse for 3 minutes, and the lock screen, do not count. Only app names and seconds are kept, on this computer.");
-        Button addTime = null!;
-        addTime = Press("Add Screen time to the bar", "TopBarAddScreenTime", () => { AddModule(BarModuleKind.ScreenTime, 2); addTime.Visibility = Visibility.Collapsed; });
-        addTime.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
-        addTime.Visibility = settings.Shows(BarModuleKind.ScreenTime) ? Visibility.Collapsed : Visibility.Visible;
-        Add(addTime);
-        Pick("Show as", "TopBarScreenTimeStyle", new[] { new Choice<ScreenTimeStyle>(ScreenTimeStyle.Line, "Time with a line under it"), new(ScreenTimeStyle.Ring, "Time with a ring"),
-            new(ScreenTimeStyle.Text, "Time only") }, settings.ScreenTimeStyle, (to, value) => to.ScreenTimeStyle = value);
-        Slide("Daily limit", "TopBarScreenTimeLimit", 0, 12 * 60, 15, settings.ScreenTimeLimit, " min", (to, value) => to.ScreenTimeLimit = (int)Math.Round(value), zero: "None");
-        Hint("With a limit, the line turns yellow near it and red past it, and Belie tells you once when you reach it. Without one, the line fills as today nears half again your usual day, or 8 hours until Belie knows your usual day. Screen time wears the wallpaper's accent color.");
-        var forget = Press("Forget all screen time", "TopBarForgetScreenTime", () =>
-        {
-            if (System.Windows.MessageBox.Show("Forget every day of screen time Belie has counted? This cannot be undone.", "Screen time",
-                MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
-            try { ScreenTimeTracker.ForgetAll(); } catch (Exception ex) { Logger.Warn("Screen time could not be forgotten: " + ex.Message); }
-        });
-        forget.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
-        Add(forget);
-
-        Tab("Pulse");
-        if (!settings.Shows(BarModuleKind.Island)) Hint("Add Pulse to the bar to see these.");
-        ShapePicker(settings.IslandShape);
-        Switch("Clock", "IslandClock", settings.IslandShowsClock, (to, value) => to.IslandShowsClock = value);
-        Switch("Music", "IslandMusic", settings.IslandShowsMusic, (to, value) => to.IslandShowsMusic = value);
-        Switch("Music controls", "IslandMusicControls", settings.IslandMusicControls, (to, value) => to.IslandMusicControls = value);
-        Heading("Pops out for");
-        Switch("New track", "IslandOnTrack", settings.IslandOnTrack, (to, value) => to.IslandOnTrack = value);
-        Switch("Hover", "IslandOnHover", settings.IslandOnHover, (to, value) => to.IslandOnHover = value);
-        Switch("Volume", "IslandOnVolume", settings.IslandOnVolume, (to, value) => to.IslandOnVolume = value);
-        Switch("Workspace", "IslandOnWorkspace", settings.IslandOnWorkspace, (to, value) => to.IslandOnWorkspace = value);
-        Switch("Wallpaper", "IslandOnWallpaper", settings.IslandOnWallpaper, (to, value) => to.IslandOnWallpaper = value);
-        Switch("Battery", "IslandOnBattery", settings.IslandOnBattery, (to, value) => to.IslandOnBattery = value);
-        Switch("Caps and Num Lock", "IslandOnLockKeys", settings.IslandOnLockKeys, (to, value) => to.IslandOnLockKeys = value);
-        Switch("Notifications", "IslandOnNotifications", settings.IslandOnNotifications, (to, value) => to.IslandOnNotifications = value);
-        Switch("Message text", "IslandNotificationText", settings.IslandNotificationText, (to, value) => to.IslandNotificationText = value);
-        AppPicker("Ignored apps", "IslandIgnoredApps", string.Join(", ", settings.IslandIgnoredApps), (to, value) => to.IslandIgnoredApps = Apps(value));
-        Heading("Size");
-        Slide("Height", "IslandHeight", 0, 64, 1, settings.IslandHeight, " px", (to, value) => to.IslandHeight = value, "Auto");
-        Slide("Roundness", "IslandRoundness", 0, 100, 5, settings.IslandRoundness, "%", (to, value) => to.IslandRoundness = value);
-        Slide("Open width", "IslandWidth", 160, 900, 10, settings.IslandWidth, " px", (to, value) => to.IslandWidth = value);
-        Slide("Open height", "IslandGrowth", 1, 4, .1, settings.IslandGrowth, " × bar", (to, value) => to.IslandGrowth = value);
-        Slide("Stays open", "IslandSeconds", 1, 15, .5, settings.IslandSeconds, " s", (to, value) => to.IslandSeconds = value);
-        Heading("Look");
-        var islandFont = FontBox(settings.IslandFont, _ => Changed());
-        islandFont.Width = 220;
-        OnSave(to => to.IslandFont = islandFont.Text.Trim());
-        Row("Font", "IslandFont", islandFont);
-        Switch("Bold", "IslandBold", settings.IslandBold, (to, value) => to.IslandBold = value);
-        Color("Background", "IslandBackground", settings.IslandBackground, (to, value) => to.IslandBackground = value, optional: true);
-        Color("Text", "IslandText", settings.IslandTextColor, (to, value) => to.IslandTextColor = value, optional: true);
-        Color("Accent", "IslandAccent", settings.IslandAccentColor, (to, value) => to.IslandAccentColor = value, optional: true);
 
         BuildStylesheet();
     }
@@ -385,7 +263,12 @@ internal sealed partial class TopBarPage : BarSettingsPage
         foreach (var item in Available())
         {
             var entry = new System.Windows.Controls.MenuItem { Header = item.Name, ToolTip = item.About };
-            entry.Click += (_, _) => AddModule(item.Kind, part);
+            entry.Click += (_, _) =>
+            {
+                AddModule(item.Kind, part);
+                Edit(_modules[part][^1]);
+                _editor.BringIntoView();
+            };
             menu.Items.Add(entry);
         }
         menu.IsOpen = true;

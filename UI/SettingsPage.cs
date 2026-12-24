@@ -31,6 +31,9 @@ internal abstract partial class SettingsPage<T> : System.Windows.Controls.UserCo
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 18, VerticalAlignment = VerticalAlignment.Center };
     private readonly DispatcherTimer _saving = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly List<Action<T>> _apply = new();
+    /// <summary>What the editor open inside the page saves. It is cleared when another one takes its place.</summary>
+    private readonly List<Action<T>> _editorApply = new();
+    private bool _inEditor;
     private StackPanel _panel = new();
     /// <summary>The card that rows are going into; a heading or any other element starts a new one.</summary>
     private StackPanel? _group;
@@ -84,7 +87,7 @@ internal abstract partial class SettingsPage<T> : System.Windows.Controls.UserCo
         if (_saving.IsEnabled) SaveNow();
         var tab = Math.Max(0, _tabs.SelectedIndex);
         _building = true;
-        _tabs.Items.Clear(); _apply.Clear(); _status.Text = "";
+        _tabs.Items.Clear(); _apply.Clear(); _editorApply.Clear(); _status.Text = "";
         Build(Load());
         _tabs.SelectedIndex = Math.Min(tab, _tabs.Items.Count - 1);
         _building = false;
@@ -103,7 +106,7 @@ internal abstract partial class SettingsPage<T> : System.Windows.Controls.UserCo
         try
         {
             var settings = Load();
-            foreach (var apply in _apply)
+            foreach (var apply in _apply.Concat(_editorApply))
                 try { apply(settings); }
                 catch (FormatException ex) { problems.Add(ex.Message); }
             Store(settings);
@@ -161,7 +164,22 @@ internal abstract partial class SettingsPage<T> : System.Windows.Controls.UserCo
         }
         _group.Children.Add(element);
     }
-    protected void OnSave(Action<T> apply) => _apply.Add(apply);
+    protected void OnSave(Action<T> apply) => (_inEditor ? _editorApply : _apply).Add(apply);
+
+    /// <summary>
+    /// Fills a panel with an editor that comes and goes while the page stays. A change still waiting from the editor before
+    /// it is saved first, and the new one starts from what is stored.
+    /// </summary>
+    protected void Editor(StackPanel panel, Action<T>? build)
+    {
+        if (_saving.IsEnabled) SaveNow();
+        _editorApply.Clear();
+        panel.Children.Clear();
+        if (build == null) return;
+        _inEditor = true;
+        try { var settings = Load(); Into(panel, () => build(settings)); }
+        finally { _inEditor = false; }
+    }
 
     protected void Heading(string text)
     {

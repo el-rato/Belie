@@ -46,6 +46,7 @@ public sealed partial class LibraryWindowTests
         static bool Hidden(DependencyObject? item) => item is UIElement element and not Window && (element.Visibility != Visibility.Visible || Hidden(LogicalTreeHelper.GetParent(item)));
         Assert.True(Hidden(Within<TextBlock>(content).Single(text => text.Name == "TopBarBattery")));
         Assert.False(Hidden(Within<TextBlock>(content).Single(text => text.Name == "TopBarVolume")));
+        CheckModuleOptions();
         settings.WorkspaceCount = 2; settings.WorkspaceLabels = WorkspaceLabelStyle.Dots; bar.Apply(settings);
         Assert.Equal(2, Within<Button>(content).Count());
         // Every module, in every style, with every kind of label.
@@ -84,6 +85,58 @@ public sealed partial class LibraryWindowTests
         }
         Assert.Equal(System.Windows.Media.Brushes.Black, TopBarWindow.InkFor(Colors.White));
         Assert.Equal(System.Windows.Media.Brushes.White, TopBarWindow.InkFor(Colors.Navy));
+        bar.Close();
+    }
+
+    private static void CheckModuleOptions()
+    {
+        static BarModule With(BarModuleKind kind, params (string Name, string Value)[] options) => new(kind) { Options = options.ToDictionary(option => option.Name, option => option.Value) };
+        var bar = new TopBarWindow("test") { IsPreview = true };
+        bar.Apply(new TopBarSettings
+        {
+            AnimationsEnabled = false, ScreenTimeStyle = ScreenTimeStyle.Ring, ScreenTimeLimit = 120, SystemModuleGiven = true,
+            Left = new() { With(BarModuleKind.Title, ("show", "app"), ("width", "120")), With(BarModuleKind.Separator, ("shape", "space"), ("size", "40")) },
+            Center = new() { With(BarModuleKind.Clock, ("date", "no")), With(BarModuleKind.Date, ("week", "true")) },
+            Right = new()
+            {
+                With(BarModuleKind.Cpu, ("gauge", "ring"), ("warn", "50")), With(BarModuleKind.Memory, ("gauge", "line"), ("show", "used")), With(BarModuleKind.Disk, ("show", "free")),
+                With(BarModuleKind.Network, ("show", "down"), ("units", "bits")), With(BarModuleKind.Volume, ("show", "icon"), ("click", "mute"), ("step", "7")),
+                With(BarModuleKind.Battery, ("show", "both")), With(BarModuleKind.Uptime, ("show", "days")), With(BarModuleKind.Weather, ("show", "place")), With(BarModuleKind.ScreenTime, ("show", "left"))
+            }
+        }.Normalize());
+        var content = (FrameworkElement)bar.Content;
+        string Text(string name) => Within<TextBlock>(content).Single(text => text.Name == name).Text;
+        BarFrame Frame(string name) { DependencyObject item = Within<TextBlock>(content).Single(text => text.Name == name); while (item is not BarFrame) item = LogicalTreeHelper.GetParent(item); return (BarFrame)item; }
+        const double gb = 1L << 30;
+        var reading = new SystemSnapshot(60, 50, 40, false, 88, false, 61, 2_000_000, 120_000, TimeSpan.FromHours(50), 8 * gb, 16 * gb, 200 * gb, 500 * gb, TimeSpan.FromMinutes(130));
+        bar.UpdateSystem(reading); bar.UpdateTitle("Report - Q4 - Word"); bar.UpdateClock(new DateTime(2026, 12, 24, 21, 41, 0));
+        bar.UpdateWeather(new WeatherReport("Lisbon", 21, 20, 56, 12, 2, true, false, Array.Empty<WeatherDay>()));
+        var log = new ScreenTimeLog();
+        log.Day(DateTime.Today).Hours[0] = 45 * 60;
+        bar.UpdateScreenTime(log);
+        Assert.Equal("Word", Text("TopBarTitle")); Assert.Equal(120, Frame("TopBarTitle").MaxWidth);
+        Assert.Equal("21:41", Text("TopBarClock")); Assert.EndsWith("W52", Text("TopBarDate"));
+        Assert.Equal("60%", Text("TopBarCpu")); Assert.Equal((8.0).ToString("0.0") + " GB", Text("TopBarMemory")); Assert.Equal("200 GB free", Text("TopBarDisk"));
+        Assert.Equal($"↓ {16.0:0.0} Mbps", Text("TopBarNetwork")); Assert.Equal("", Text("TopBarVolume")); Assert.Equal("88%  2h 10m", Text("TopBarBattery"));
+        Assert.Equal("2 days", Text("TopBarUptime")); Assert.Equal("21° Lisbon", Text("TopBarWeather")); Assert.Equal("1h 15m left", Text("TopBarScreenTime"));
+        // The rings are really there, the processor's keeps its icon, and past its mark it warns.
+        Assert.True(Within<BarGauge>(Frame("TopBarScreenTime")).Single().Ring); Assert.True(Within<BarGauge>(Frame("TopBarCpu")).Single().Ring);
+        Assert.False(Within<BarGauge>(Frame("TopBarMemory")).Single().Ring); Assert.Empty(Within<BarGauge>(Frame("TopBarDisk")));
+        Assert.Equal(2, Within<TextBlock>(Frame("TopBarCpu")).Count());
+        var warned = Within<TextBlock>(content).Single(text => text.Name == "TopBarCpu");
+        Assert.NotEqual(DependencyProperty.UnsetValue, warned.ReadLocalValue(TextBlock.ForegroundProperty));
+        bar.UpdateSystem(reading with { Cpu = 20 });
+        Assert.Equal(DependencyProperty.UnsetValue, warned.ReadLocalValue(TextBlock.ForegroundProperty));
+        int? step = null; var muted = 0;
+        bar.VolumeScrolled += by => step = by; bar.MuteClicked += () => muted++;
+        Frame("TopBarVolume").RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.MouseWheelEvent });
+        Frame("TopBarVolume").RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        Assert.Equal((-7, 1), (step, muted));
+        if (Environment.GetEnvironmentVariable("BELIE_TOPBAR_EXPORT") is { Length: > 0 } export)
+        {
+            content.Measure(new Size(1500, 50)); content.Arrange(new Rect(0, 0, 1500, 40)); content.UpdateLayout();
+            Capture(content, Path.Combine(export, "module-options.png"));
+        }
         bar.Close();
     }
 
@@ -135,10 +188,23 @@ public sealed partial class LibraryWindowTests
         Find<TextBox>(bar, "TopBarAccent").Text = "#FF88AA";
         Assert.True(bar.SaveNow());
         Assert.Equal("#FF88AA", store.Load().AccentColor); Assert.Equal(4, store.Load().WorkspaceCount); Assert.Equal("Mail", store.Load().WorkspaceName(2));
+        // The clock's settings are in the clock's own editor.
+        Assert.DoesNotContain(Within<TextBox>(bar), item => AutomationProperties.GetAutomationId(item) == "TopBarClockFormat");
+        bar.Edit(bar.Modules(1).Single(module => module.Kind == BarModuleKind.Clock));
         Find<TextBox>(bar, "TopBarClockFormat").Text = "%";
         Assert.False(bar.SaveNow());
         Find<TextBox>(bar, "TopBarClockFormat").Text = "HH:mm:ss";
+        // Opening another module keeps the change that was still waiting to be saved.
+        bar.Edit(bar.Modules(0).Single(module => module.Kind == BarModuleKind.Title));
+        Assert.Equal("HH:mm:ss", store.Load().ClockFormat);
+        Find<ComboBox>(bar, "OptionShow").SelectedIndex = 1;
         Assert.True(bar.SaveNow());
+        Assert.Equal("HH:mm:ss", store.Load().ClockFormat);
+        Assert.Equal("document", store.Load().Modules.Single(module => module.Kind == BarModuleKind.Title).Option("show"));
+        Find<ComboBox>(bar, "OptionShow").SelectedIndex = 0;
+        bar.Edit(null);
+        Assert.True(bar.SaveNow());
+        Assert.Empty(store.Load().Modules.Single(module => module.Kind == BarModuleKind.Title).Options);
         Find<Button>(bar, "TopBarPaletteNord").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         Assert.True(bar.SaveNow());
         Assert.Equal("#88C0D0", store.Load().AccentColor);

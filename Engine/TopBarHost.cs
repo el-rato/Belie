@@ -364,7 +364,8 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
         try
         {
             bool disk = _settings.Shows(BarModuleKind.Disk), network = _settings.Shows(BarModuleKind.Network);
-            var reading = await Task.Run(() => _readings.Read(disk, network));
+            var drive = _settings.Modules.FirstOrDefault(module => module.Kind == BarModuleKind.Disk)?.Option("drive") ?? "";
+            var reading = await Task.Run(() => _readings.Read(disk, network, drive));
             if (!_disposed) foreach (var window in _windows.Values) window.UpdateSystem(reading);
         }
         catch (Exception ex) { Logger.Error("Reading the system for the top bar failed.", ex); }
