@@ -1,5 +1,27 @@
 # Belie patch notes
 
+## [5.4.0] - 2026-12-24 - Settings that fit each module
+
+### Added
+
+- **Every module on the top bar has its own settings.** Under **Top bar → Modules**, click a module for what it can really do, instead of the same list of boxes everywhere. Some of what is new:
+  - **Processor, Memory and Disk** can show a ring or a line, and turn red from a level you choose. Memory and Disk can count in GB, used or free, and Disk can watch another drive.
+  - **Network** shows download, upload or both, in MB/s or Mbps, and can hide while nothing is moving.
+  - **Battery** can show the time left, **Uptime** the day Windows started, and **Weather** the conditions, the place or what it feels like.
+  - **Window title** can leave out the app's name, **Date** can add the week number, and **Music player** can leave out the artist or hide while paused.
+  - **Volume** and **Wallpaper** let you choose what a click does; **Volume**, **System** and **Focus timer** how far a scroll goes; **Keep awake** can turn itself off after a while.
+  - **Separator** can be a line, a dot or an empty space, and **Launcher** lets you choose an app instead of typing where it is.
+
+### Changed
+
+- **The screen time ring is easy to find.** Click **Screen time** under **Modules** and choose between pictures of the ring, the line and the number alone. It can also count down what is left of your daily limit.
+- **Fewer tabs.** The settings from *Clock and music*, *Screen time* and *Pulse* moved into the modules they belong to. Your choices are kept.
+- **Colors, fonts and clicks are folded away** below a module's own settings, and the click menus offer what fits the module first, such as Task Manager for the processor.
+
+### Updating
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.3.1] - 2026-12-23 - Headphones connect while music plays
 
 ### Fixed

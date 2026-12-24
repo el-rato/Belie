@@ -35,6 +35,58 @@ public sealed class WidgetAndBarOptionTests
     }
 
     [Fact]
+    public void ModuleOptionsAreKeptAndBadOnesCountAsUsual()
+    {
+        var module = new BarModule(BarModuleKind.Disk);
+        module.SetOption("show", "free", ""); module.SetOption("warn", "90", "0");
+        var read = JsonSerializer.Deserialize<BarModule>(JsonSerializer.Serialize(module, JsonOptions.Shared), JsonOptions.Shared)!;
+        read.Normalize();
+        Assert.Equal(("free", 90d), (read.Option("show"), read.Option("warn", 0, 0, 100)));
+        var copy = read.Copy();
+        copy.SetOption("show", "", "");
+        Assert.Equal("free", read.Option("show")); Assert.False(copy.Options.ContainsKey("show"));
+        var odd = JsonSerializer.Deserialize<BarModule>("""{ "Kind": "Cpu", "Options": { "warn": "lots", "step": "900", "scrolls": "maybe", "gauge": null } }""", JsonOptions.Shared)!;
+        odd.Normalize();
+        Assert.Equal((0d, 20d, true, "text"), (odd.Option("warn", 0, 0, 100), odd.Option("step", 2, 1, 20), odd.Option("scrolls", true), odd.Option("gauge", "text")));
+        var old = JsonSerializer.Deserialize<BarModule>("""{ "Kind": "Cpu", "Options": null }""", JsonOptions.Shared)!;
+        old.Normalize();
+        Assert.Empty(old.Options);
+    }
+
+    [Theory]
+    [InlineData("Report - Q4 - Word", "app", "Word")]
+    [InlineData("Report - Q4 - Word", "document", "Report - Q4")]
+    [InlineData("News — Mozilla Firefox", "app", "Mozilla Firefox")]
+    [InlineData("Spotify", "app", "Spotify")]
+    [InlineData("Report - Word", "", "Report - Word")]
+    [InlineData("- x", "document", "- x")]
+    public void TitlesCanLeaveOutTheAppOrTheRest(string title, string show, string expected) => Assert.Equal(expected, TopBarWindow.TitlePart(title, show));
+
+    [Fact]
+    public void UptimeAndBatteryAreWordedAsChosen()
+    {
+        var now = new DateTime(2026, 12, 24, 12, 0, 0);
+        Assert.Equal("1 day 4 hours", TopBarWindow.UptimeText(TimeSpan.FromHours(28), "long", now));
+        Assert.Equal("1d 4h", TopBarWindow.UptimeText(TimeSpan.FromHours(28), "", now));
+        Assert.StartsWith("since ", TopBarWindow.UptimeText(TimeSpan.FromHours(28), "since", now));
+        var reading = new SystemSnapshot(0, 0, null, false, 50, false);
+        // Without a guess from Windows the percent is all there is.
+        Assert.Equal("50%", TopBarWindow.BatteryText(reading, "time"));
+        Assert.Equal("1h 5m", TopBarWindow.BatteryText(reading with { BatteryLeft = TimeSpan.FromMinutes(65) }, "time"));
+    }
+
+    [Fact]
+    public void TheChosenDriveAndMemoryAreRead()
+    {
+        using var readings = new SystemReadings();
+        var letter = Path.GetPathRoot(Environment.SystemDirectory)![..1];
+        var reading = readings.Read(disk: true, drive: letter);
+        Assert.True(reading.DiskTotal > reading.DiskFree && reading.DiskFree >= 0); Assert.True(reading.MemoryTotal > reading.MemoryUsed && reading.MemoryUsed > 0);
+        // Something that is not a drive letter falls back to the one Windows is on.
+        Assert.Equal(reading.DiskTotal, readings.Read(disk: true, drive: "..\\x").DiskTotal);
+    }
+
+    [Fact]
     public void EarlierBarSettingsBecomeModules()
     {
         var settings = JsonSerializer.Deserialize<TopBarSettings>("""{ "Enabled": true, "ShowTitle": false, "ShowMedia": true, "ShowCpu": false, "ShowBattery": false }""", JsonOptions.Shared)!.Normalize();

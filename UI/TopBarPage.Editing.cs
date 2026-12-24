@@ -28,9 +28,6 @@ internal sealed partial class TopBarPage
         new("opacity", "Opacity", "0.8", "0.8"), new("spacing", "Space between modules", "16px", "16px"), new("shape", "Shape", "none, island or notch", "island")
     };
 
-    /// <summary>The style boxes most people want; the rest wait under "More style".</summary>
-    private static readonly HashSet<string> Everyday = new() { "color", "background", "font-size" };
-
     private static readonly (string Name, string Command)[] Actions =
     {
         ("Choose a wallpaper", "belie:wallpapers"), ("Next wallpaper", "belie:next-wallpaper"), ("Previous wallpaper", "belie:previous-wallpaper"),
@@ -156,7 +153,7 @@ internal sealed partial class TopBarPage
         return box;
     }
 
-    private void CommandField(string label, string id, string value, Action<string> set)
+    private void CommandField(string label, string id, string value, Action<string> set, (string Name, string Command)[]? first = null)
     {
         var pick = new Button { Content = "\uE70D", Width = 34, Height = 34, Padding = new Thickness(0), FontSize = 11, Margin = new Thickness(8, 0, 0, 0), ToolTip = "Choose what it does" };
         pick.SetResourceReference(FontFamilyProperty, "IconFont");
@@ -166,7 +163,7 @@ internal sealed partial class TopBarPage
         pick.Click += (_, _) =>
         {
             var menu = new ContextMenu { PlacementTarget = pick, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-            foreach (var (name, command) in Actions)
+            foreach (var (name, command) in (first ?? Array.Empty<(string, string)>()).Concat(Actions))
             {
                 var entry = new System.Windows.Controls.MenuItem { Header = name };
                 entry.Click += (_, _) => box.Text = command;
@@ -179,56 +176,24 @@ internal sealed partial class TopBarPage
         };
     }
 
+    /// <summary>What the module itself can do comes first; what every module shares is folded away under it.</summary>
     internal void Edit(BarModule? module)
     {
         _edited = module;
-        _editor.Children.Clear();
-        if (module == null) return;
-        Into(_editor, () =>
+        if (module == null) { Editor(_editor, null); return; }
+        Editor(_editor, settings =>
         {
-            Heading(NameOf(module.Kind));
             var kind = module.Kind;
-            if (kind is BarModuleKind.Text or BarModuleKind.Launcher or BarModuleKind.Wallpaper or BarModuleKind.Separator)
-                Input(kind == BarModuleKind.Separator ? "Symbol, or empty for a line" : "Text", "ModuleText", module.Text, kind == BarModuleKind.Separator ? "|" : "Hello", text => module.Text = text);
-            if (kind == BarModuleKind.Launcher) CommandField("Opens", "ModuleCommand", module.Command, text => module.Command = text);
-            if (kind == BarModuleKind.Script)
+            Heading(NameOf(kind));
+            OwnSettings(module, settings);
+            // Pulse has a look of its own above. Only a style given to it before is shown, as it would win over that.
+            if (kind != BarModuleKind.Island || module.Style.Count > 0) Folded("Colors, font and spacing", "ModuleMoreStyle", () => StyleSettings(module));
+            Folded("Clicks and scrolling", "ModuleMoreActions", () =>
             {
-                Input("Command", "ModuleCommand", module.Command, "echo Hello, or C:\\scripts\\mail.ps1", text => module.Command = text.Trim());
-                Input("Run every (seconds)", "ModuleInterval", module.Interval.ToString(CultureInfo.CurrentCulture), "60",
-                    text => { if (int.TryParse(text, out var seconds)) module.Interval = Math.Clamp(seconds, 1, 86400); });
-                Hint("The first line the command writes is shown on the bar, and the rest when you point at it. It runs as you, hidden, and is stopped after ten seconds.");
-            }
-            var icon = kind is not (BarModuleKind.Workspaces or BarModuleKind.Island or BarModuleKind.Visualizer or BarModuleKind.Separator);
-            if (icon)
-            {
-                var symbol = Input("Icon", "ModuleIcon", module.Icon, "any symbol or Nerd Font icon; - for none", text => module.Icon = text.Trim());
-                Placeholder.SetText(symbol, "Its usual icon (type - for none)");
-            }
-            var properties = kind switch
-            {
-                BarModuleKind.Workspaces or BarModuleKind.Separator or BarModuleKind.Visualizer => new[] { "color", "background", "border", "border-radius", "padding", "margin", "opacity" },
-                BarModuleKind.Island => new[] { "color", "background", "font-family", "font-size", "font-weight", "border", "border-radius" },
-                _ => new[] { "color", "icon-color", "background", "font-family", "font-size", "font-weight", "border", "border-radius", "padding", "margin", "min-width", "opacity" }
-            };
-            // The everyday choices first; the rest folded away, so a first look is short.
-            StyleFields("Module", module.Style, properties.Where(Everyday.Contains));
-            if (kind != BarModuleKind.Workspaces && kind != BarModuleKind.Launcher) CommandField("Click", "ModuleClick", module.OnClick, text => module.OnClick = text);
-            Folded("More style", "ModuleMoreStyle", () =>
-            {
-                if (icon && kind is not (BarModuleKind.Media or BarModuleKind.Wallpaper))
-                {
-                    var format = Input("Format", "ModuleFormat", module.Format, "{icon} {value}", text => module.Format = text.Trim());
-                    Placeholder.SetText(format, "Its usual layout · e.g. {icon} {value}");
-                }
-                StyleFields("Module", module.Style, properties.Where(name => !Everyday.Contains(name)));
-                var name = Input("Name in the stylesheet", "ModuleName", module.Name, "mail, to select it as #custom-mail",
-                    text => module.Name = string.Concat(text.Where(letter => char.IsLetterOrDigit(letter) || letter is '-' or '_')));
-                Placeholder.SetText(name, "e.g. mail, for #custom-mail");
-            });
-            Folded("Other clicks and scrolling", "ModuleMoreActions", () =>
-            {
-                CommandField("Right-click", "ModuleRightClick", module.OnRightClick, text => module.OnRightClick = text);
-                CommandField("Middle click", "ModuleMiddleClick", module.OnMiddleClick, text => module.OnMiddleClick = text);
+                var own = ActionsFor(kind);
+                if (kind is not (BarModuleKind.Workspaces or BarModuleKind.Launcher)) CommandField("Click", "ModuleClick", module.OnClick, text => module.OnClick = text, own);
+                CommandField("Right-click", "ModuleRightClick", module.OnRightClick, text => module.OnRightClick = text, own);
+                CommandField("Middle click", "ModuleMiddleClick", module.OnMiddleClick, text => module.OnMiddleClick = text, own);
                 CommandField("Scroll up", "ModuleScrollUp", module.OnScrollUp, text => module.OnScrollUp = text);
                 CommandField("Scroll down", "ModuleScrollDown", module.OnScrollDown, text => module.OnScrollDown = text);
             });
@@ -236,6 +201,33 @@ internal sealed partial class TopBarPage
             done.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
             Add(done);
         });
+    }
+
+    private void StyleSettings(BarModule module)
+    {
+        var kind = module.Kind;
+        if (kind is not (BarModuleKind.Workspaces or BarModuleKind.Island or BarModuleKind.Visualizer or BarModuleKind.Separator or BarModuleKind.Team))
+        {
+            var symbol = Input("Icon", "ModuleIcon", module.Icon, "any symbol or Nerd Font icon; - for none", text => module.Icon = text.Trim());
+            Placeholder.SetText(symbol, "Its usual icon (type - for none)");
+            // Only modules that show a reading have something to lay out.
+            if (kind is not (BarModuleKind.Media or BarModuleKind.Wallpaper or BarModuleKind.Text or BarModuleKind.Launcher or BarModuleKind.System))
+            {
+                var format = Input("Format", "ModuleFormat", module.Format, "{icon} {value}", text => module.Format = text.Trim());
+                Placeholder.SetText(format, "Its usual layout · e.g. {icon} {value}");
+            }
+        }
+        StyleFields("Module", module.Style, kind switch
+        {
+            BarModuleKind.Separator => new[] { "color", "margin", "opacity" },
+            BarModuleKind.Workspaces or BarModuleKind.Visualizer => new[] { "color", "background", "border", "border-radius", "padding", "margin", "opacity" },
+            BarModuleKind.Island => new[] { "color", "background", "font-family", "font-size", "font-weight", "border", "border-radius" },
+            BarModuleKind.Team => new[] { "color", "background", "font-family", "font-size", "font-weight", "border", "border-radius", "padding", "margin", "min-width", "opacity" },
+            _ => new[] { "color", "icon-color", "background", "font-family", "font-size", "font-weight", "border", "border-radius", "padding", "margin", "min-width", "opacity" }
+        });
+        var name = Input("Name in the stylesheet", "ModuleName", module.Name, "mail, to select it as #custom-mail",
+            text => module.Name = string.Concat(text.Where(letter => char.IsLetterOrDigit(letter) || letter is '-' or '_')));
+        Placeholder.SetText(name, "e.g. mail, for #custom-mail");
     }
 
     private void EditPart(int part)

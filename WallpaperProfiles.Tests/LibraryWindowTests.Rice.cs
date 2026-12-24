@@ -264,7 +264,18 @@ public sealed partial class LibraryWindowTests
         Assert.Equal(new Dictionary<string, string> { ["color"] = "@accent", ["font-family"] = "Consolas" }, script.Style);
         Assert.Equal("notch", saved.CenterStyle["shape"]); Assert.Equal("bar { padding: 3px; }", saved.Css);
         // Every kind of module can be edited; retired ones are dropped when settings load, so the editor never meets them.
-        foreach (var kind in Enum.GetValues<BarModuleKind>().Where(kind => !BarModule.Retired(kind))) page.Edit(new BarModule(kind));
+        foreach (var kind in Enum.GetValues<BarModuleKind>().Where(kind => !BarModule.Retired(kind)))
+        {
+            page.Edit(new BarModule(kind));
+            // Each has settings of its own, outside the folds every module shares.
+            var editor = (StackPanel)ById<Button>(page, "ModuleDone").Parent;
+            Assert.True(editor.Children.OfType<Border>().Any(), kind + " has no settings of its own");
+        }
+        // The ring is one click away in the screen time module.
+        page.Edit(new BarModule(BarModuleKind.ScreenTime));
+        Press(page, "TopBarScreenTimeStyleRing");
+        Assert.True(page.SaveNow());
+        Assert.Equal(ScreenTimeStyle.Ring, store.Load().ScreenTimeStyle);
         page.Reload();
 
         if (RiceExport is not { } export) return;
@@ -280,8 +291,8 @@ public sealed partial class LibraryWindowTests
         window.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "TextPrimaryBrush");
         window.Show();
         while (page.DrawNext()) { }
-        page.Edit(page.Modules(2)[^1]);
         var tabs = Within<TabControl>(page).Single();
+        page.Edit(page.Modules(2)[^1]);
         for (var tab = 0; tab < tabs.Items.Count; tab++)
         {
             tabs.SelectedIndex = tab;

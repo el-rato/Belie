@@ -82,6 +82,18 @@ internal sealed class BarModule
     public string OnScrollDown { get; set; } = "";
     /// <summary>How often a script runs, in seconds.</summary>
     public int Interval { get; set; } = 10;
+    /// <summary>
+    /// The choices only this kind of module has, such as "show": "free" for a disk. A choice left at its usual value is not
+    /// kept, and one that is not understood counts as the usual value, so older and newer versions read each other's files.
+    /// </summary>
+    public Dictionary<string, string> Options { get; set; } = new();
+
+    internal string Option(string name, string usual = "") => Options.GetValueOrDefault(name) is { Length: > 0 } value ? value : usual;
+    internal bool Option(string name, bool usual) => bool.TryParse(Options.GetValueOrDefault(name), out var value) ? value : usual;
+    internal double Option(string name, double usual, double low, double high)
+        => double.TryParse(Options.GetValueOrDefault(name), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
+            ? Math.Clamp(value, low, high) : usual;
+    internal void SetOption(string name, string value, string usual) { if (value == usual) Options.Remove(name); else Options[name] = value; }
 
     public BarModule() { }
     public BarModule(BarModuleKind kind) => Kind = kind;
@@ -89,6 +101,7 @@ internal sealed class BarModule
     {
         var copy = (BarModule)MemberwiseClone();
         copy.Style = new Dictionary<string, string>(Style);
+        copy.Options = new Dictionary<string, string>(Options);
         return copy;
     }
 
@@ -97,6 +110,7 @@ internal sealed class BarModule
         Text ??= ""; Command ??= ""; Name ??= ""; Icon ??= ""; Format ??= "";
         OnClick ??= ""; OnRightClick ??= ""; OnMiddleClick ??= ""; OnScrollUp ??= ""; OnScrollDown ??= "";
         Style ??= new();
+        Options = (Options ?? new()).Where(option => option.Value != null).ToDictionary(option => option.Key, option => option.Value);
         Interval = Math.Clamp(Interval, 1, 86400);
     }
 

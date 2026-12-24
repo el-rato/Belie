@@ -144,7 +144,7 @@ internal sealed class BarSections : System.Windows.Controls.Panel
 }
 
 /// <summary>The docked bar on one monitor. It only displays state; <see cref="TopBarHost"/> decides what happens.</summary>
-internal sealed class TopBarWindow : Window
+internal sealed partial class TopBarWindow : Window
 {
     private sealed record View(BarModule Module, BarElement Element, BarFrame Frame, FrameworkElement Content, TextBlock? Icon, TextBlock? Text);
 
@@ -211,7 +211,7 @@ internal sealed class TopBarWindow : Window
 
         _workspaces.Children.Add(_pill); _workspaces.Children.Add(_buttonRow);
         _buttonRow.SizeChanged += (_, _) => MovePill(animate: false);
-        _workspaces.MouseWheel += (_, e) => { WorkspaceScrolled?.Invoke(e.Delta > 0 ? -1 : 1); e.Handled = true; };
+        _workspaces.MouseWheel += (_, e) => { if (Module(BarModuleKind.Workspaces)?.Option("scrolls", true) == false) return; WorkspaceScrolled?.Invoke(e.Delta > 0 ? -1 : 1); e.Handled = true; };
         _left.Child = _leftRow; _left.HorizontalAlignment = HorizontalAlignment.Left;
         _center.Child = _centerRow; _center.HorizontalAlignment = HorizontalAlignment.Center;
         _right.Child = _rightRow; _right.HorizontalAlignment = HorizontalAlignment.Right;
@@ -610,6 +610,7 @@ internal sealed class TopBarWindow : Window
         // A new wallpaper's colors re-apply the bar every few minutes; an open panel stays open through that, on its module's new frame.
         var openOn = _popup.IsOpen ? _views.FirstOrDefault(view => view.Frame == _popup.PlacementTarget)?.Module : null;
         if (openOn == null) ClosePopup();
+        TakeFocusLength();
         var matched = settings.Colors == TopBarColors.Wallpaper ? colors : null;
         var background = matched?.Background ?? Parse(settings.BackgroundColor, "#111613");
         var accent = matched?.Accent ?? Parse(settings.AccentColor, "#DDF79D");
@@ -774,7 +775,7 @@ internal sealed class TopBarWindow : Window
     /// </summary>
     private bool JoinIsland(View view)
     {
-        if (view.Module.Kind != BarModuleKind.System || view.Module.Style.Count > 0 || view.Module.Text.Length > 0 || IslandBeside(view) is not { } beside) return false;
+        if (view.Module.Kind != BarModuleKind.System || view.Module.Style.Count > 0 || view.Module.Text.Length > 0 || !view.Module.Option("joins", true) || IslandBeside(view) is not { } beside) return false;
         var own = Look(BarIsland.Declarations(_settings), beside.Island.Element);
         var size = Math.Max(10, own.Height ?? _settings.Height - _bar.Padding.Top - _bar.Padding.Bottom);
         var frame = view.Frame;
@@ -834,6 +835,7 @@ internal sealed class TopBarWindow : Window
                     view.Frame.MouseEnter += (_, _) => DressModule(view, hovered: true);
                     view.Frame.MouseLeave += (_, _) => DressModule(view, hovered: false);
                 }
+                LimitWidth(view);
                 view.Frame.SetValue(BarRow.ShrinksProperty, module.Kind is BarModuleKind.Title or BarModuleKind.Media or BarModuleKind.Text);
                 _views.Add(view); row.Children.Add(view.Frame);
             }
@@ -875,7 +877,7 @@ internal sealed class TopBarWindow : Window
             icon = new TextBlock { Text = glyph, FontFamily = module.Icon.Length > 0 ? BarFonts.Find(_settings.FontFamily) : new FontFamily(module.Kind == BarModuleKind.Weather ? "Segoe UI Symbol" : "Segoe MDL2 Assets"),
                 FontSize = _settings.FontSize, FontWeight = FontWeights.Normal, Foreground = _accent, VerticalAlignment = VerticalAlignment.Center,
                 // An icon with nothing beside it needs no space there.
-                Margin = new Thickness(0, 0, module.Kind is BarModuleKind.Wallpaper && module.Text.Length == 0 || module.Kind is BarModuleKind.Launcher or BarModuleKind.System && module.Text.Length == 0 || module.Format == "{icon}" ? 0 : 7, 0) };
+                Margin = new Thickness(0, 0, module.Kind is BarModuleKind.Wallpaper && module.Text.Length == 0 || module.Kind is BarModuleKind.Launcher or BarModuleKind.System && module.Text.Length == 0 || module.Format == "{icon}" || IconAlone(module) ? 0 : 7, 0) };
             var row = new DockPanel { LastChildFill = true };
             DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon); row.Children.Add(text);
             content = row;
@@ -910,16 +912,17 @@ internal sealed class TopBarWindow : Window
                 break;
             case BarModuleKind.Separator:
                 if (module.Text.Length > 0) text.Text = module.Text;
-                else content = new Border { Width = 1.5, Height = Math.Max(6, _settings.Height * .42), CornerRadius = new CornerRadius(1), VerticalAlignment = VerticalAlignment.Center,
-                    Background = Look(module.Style, element).Color ?? _text, Opacity = .3 };
+                else content = BuildSeparator(module, Look(module.Style, element).Color ?? _text);
                 break;
             case BarModuleKind.Wallpaper:
                 text.Text = module.Text;
                 text.Visibility = Show(module.Text.Length > 0);
                 frame.Cursor = Cursors.Hand;
-                frame.ToolTip = "Choose a wallpaper, or scroll through them";
-                frame.MouseLeftButtonUp += (_, _) => LauncherClicked?.Invoke("belie:wallpapers");
-                frame.MouseWheel += (_, e) => { LauncherClicked?.Invoke(e.Delta > 0 ? "belie:previous-wallpaper" : "belie:next-wallpaper"); e.Handled = true; };
+                var next = module.Option("click") == "next";
+                var scrolls = module.Option("scrolls", true);
+                frame.ToolTip = (next ? "Next wallpaper" : "Choose a wallpaper") + (scrolls ? ", or scroll through them" : "");
+                frame.MouseLeftButtonUp += (_, _) => LauncherClicked?.Invoke(next ? "belie:next-wallpaper" : "belie:wallpapers");
+                if (scrolls) frame.MouseWheel += (_, e) => { LauncherClicked?.Invoke(e.Delta > 0 ? "belie:previous-wallpaper" : "belie:next-wallpaper"); e.Handled = true; };
                 break;
             case BarModuleKind.Script:
                 text.Text = "…";
@@ -936,9 +939,12 @@ internal sealed class TopBarWindow : Window
                 break;
             case BarModuleKind.Volume:
                 frame.Cursor = Cursors.Hand;
-                frame.ToolTip = "Click for the volume mixer, right-click to mute, scroll to change the volume";
-                frame.MouseWheel += (_, e) => { ExpectOsd(); VolumeScrolled?.Invoke(e.Delta > 0 ? 2 : -2); e.Handled = true; };
-                frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, () => CreateMixer(), VolumePanel.PanelWidth, VolumePanel.PanelHeight);
+                var mutes = module.Option("click") == "mute";
+                var step = (int)module.Option("step", 2, 1, 20);
+                frame.ToolTip = mutes ? "Click to mute, scroll to change the volume" : "Click for the volume mixer, right-click to mute, scroll to change the volume";
+                frame.MouseWheel += (_, e) => { ExpectOsd(); VolumeScrolled?.Invoke(e.Delta > 0 ? step : -step); e.Handled = true; };
+                if (mutes) frame.MouseLeftButtonUp += (_, _) => { ExpectOsd(); MuteClicked?.Invoke(); };
+                else frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, () => CreateMixer(), VolumePanel.PanelWidth, VolumePanel.PanelHeight);
                 frame.MouseRightButtonUp += (_, e) => { ExpectOsd(); MuteClicked?.Invoke(); e.Handled = true; };
                 break;
             case BarModuleKind.Clock or BarModuleKind.Date:
@@ -955,9 +961,12 @@ internal sealed class TopBarWindow : Window
             case BarModuleKind.ScreenTime:
                 frame.Cursor = Cursors.Hand;
                 frame.ToolTip = "Screen time today; click for the week, your apps and when you use the computer";
-                content = BuildScreenTime(module, icon, text);
+                content = BuildGauge(module, _settings.ScreenTimeStyle, icon, text, iconStays: false);
                 frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, () => new WellbeingPanel(ScreenTimeLog.Load(), _text, _wallpaperAccent, _settings.ScreenTimeLimit),
                     WellbeingPanel.PanelWidth, WellbeingPanel.PanelHeight);
+                break;
+            case BarModuleKind.Cpu or BarModuleKind.Memory or BarModuleKind.Disk:
+                content = BuildGauge(module, GaugeOf(module), icon, text, iconStays: true);
                 break;
             case BarModuleKind.KeepAwake:
                 frame.Cursor = Cursors.Hand;
@@ -969,14 +978,16 @@ internal sealed class TopBarWindow : Window
                 frame.Cursor = Cursors.Hand;
                 frame.MouseLeftButtonUp += (_, _) => TogglePopup(frame, CreateSystemPanel, SystemPanel.PanelWidth, SystemPanel.PanelHeight);
                 // What the volume module did, so the panel's module can stand in for it.
-                frame.MouseWheel += (_, e) => { ExpectOsd(); VolumeScrolled?.Invoke(e.Delta > 0 ? 2 : -2); e.Handled = true; };
+                var loudness = (int)module.Option("step", 2, 1, 20);
+                frame.MouseWheel += (_, e) => { ExpectOsd(); VolumeScrolled?.Invoke(e.Delta > 0 ? loudness : -loudness); e.Handled = true; };
                 frame.MouseRightButtonUp += (_, e) => { ExpectOsd(); MuteClicked?.Invoke(); e.Handled = true; };
                 frame.ToolTip = "System: volume, brightness, Wi-Fi, Bluetooth and power. Scroll to change the volume, right-click to mute";
                 break;
             case BarModuleKind.Focus:
                 frame.Cursor = Cursors.Hand;
                 frame.MouseLeftButtonUp += (_, _) => StartFocus(_focusEnds == null);
-                frame.MouseWheel += (_, e) => { ChangeFocus(e.Delta > 0 ? 5 : -5); e.Handled = true; };
+                var minutes = (int)module.Option("step", 5, 1, 30);
+                frame.MouseWheel += (_, e) => { ChangeFocus(e.Delta > 0 ? minutes : -minutes); e.Handled = true; };
                 break;
             case BarModuleKind.Keyboard:
                 frame.Cursor = Cursors.Hand;
@@ -1040,19 +1051,27 @@ internal sealed class TopBarWindow : Window
         var creatures = CreaturePack.Installed();
         var leader = state.Members.ElementAtOrDefault(state.Leader) is { } member ? creatures.FirstOrDefault(creature => creature.Id == member.Id) : null;
         // On the bar it only swaps frames, slowly, so the bar stays calm.
-        CreatureSprite.Animate(_teamSprite, leader, lively: false);
+        var moves = view.Module.Option("moves", true);
+        CreatureSprite.Animate(_teamSprite, moves ? leader : null, lively: false);
+        if (!moves && leader != null) _teamSprite.Source = CreatureSprite.Frames(leader).FirstOrDefault();
         _teamSprite.Visibility = Show(leader != null);
-        if (view.Text != null) view.Text.Text = leader == null ? "Team" : "Lv " + TeamProgress.Level(state.Members[state.Leader].Xp);
+        if (view.Text != null)
+        {
+            var level = leader == null ? "" : "Lv " + TeamProgress.Level(state.Members[state.Leader].Xp);
+            view.Text.Text = leader == null ? "Team" : view.Module.Option("show") switch { "creature" => "", "name" => $"{leader.Name}  {level}", _ => level };
+            view.Text.Visibility = Show(view.Text.Text.Length > 0);
+            _teamSprite.Margin = new Thickness(0, 0, view.Text.Text.Length > 0 ? 6 : 0, 0);
+        }
         AutomationProperties.SetName(view.Frame, leader == null ? "Team" : $"Team, {leader.Name} level {TeamProgress.Level(state.Members[state.Leader].Xp)}");
     }
 
     private readonly Dictionary<BarModule, BarGauge> _gauges = new();
     private Brush _wallpaperAccent = Brushes.White;
 
-    /// <summary>The value with a line under it, a ring in place of the icon, or the value alone.</summary>
-    private FrameworkElement BuildScreenTime(BarModule module, TextBlock? icon, TextBlock text)
+    /// <summary>The value with a line under it, a ring before it, or the value alone.</summary>
+    /// <param name="iconStays">Whether a ring joins the icon, which says what is measured, or takes its place.</param>
+    private FrameworkElement BuildGauge(BarModule module, ScreenTimeStyle style, TextBlock? icon, TextBlock text, bool iconStays)
     {
-        var style = _settings.ScreenTimeStyle;
         if (style == ScreenTimeStyle.Text) { _gauges.Remove(module); return (FrameworkElement?)icon?.Parent ?? text; }
         var gauge = new BarGauge { Ring = style == ScreenTimeStyle.Ring, VerticalAlignment = VerticalAlignment.Center };
         _gauges[module] = gauge;
@@ -1063,6 +1082,7 @@ internal sealed class TopBarWindow : Window
             gauge.Width = gauge.Height = Math.Max(12, _settings.FontSize * 1.25);
             gauge.Margin = new Thickness(0, 0, 7, 0);
             var ring = new StackPanel { Orientation = Orientation.Horizontal };
+            if (iconStays && icon != null) ring.Children.Add(icon);
             ring.Children.Add(gauge); ring.Children.Add(text);
             return ring;
         }
@@ -1100,7 +1120,9 @@ internal sealed class TopBarWindow : Window
         var ratio = limit > 0 ? today / (double)limit : today / (average > 0 ? average * 1.5 : 8 * 3600.0);
         var accent = _wallpaperAccent is SolidColorBrush { Color: var color } ? color : Colors.Teal;
         var tone = BarGauge.Tone(ratio, limit > 0, accent);
-        Set(BarModuleKind.ScreenTime, true, ScreenTimeLog.Duration(today));
+        // What is left needs a limit to count down to.
+        var left = limit > 0 && Module(BarModuleKind.ScreenTime)?.Option("show") == "left";
+        Set(BarModuleKind.ScreenTime, true, !left ? ScreenTimeLog.Duration(today) : today >= limit ? "Over by " + ScreenTimeLog.Duration(today - limit) : ScreenTimeLog.Duration(limit - today) + " left");
         var track = Frozen(Color.FromArgb(60, ((SolidColorBrush)_text).Color.R, ((SolidColorBrush)_text).Color.G, ((SolidColorBrush)_text).Color.B));
         foreach (var view in Of(BarModuleKind.ScreenTime))
         {
@@ -1122,6 +1144,8 @@ internal sealed class TopBarWindow : Window
         const uint continuous = 0x80000000, system = 0x1, display = 0x2;
         if (!IsPreview) _ = SetThreadExecutionState(on ? continuous | system | display : continuous);
         _awake = on;
+        var minutes = Module(BarModuleKind.KeepAwake)?.Option("minutes", 0, 0, 24 * 60) ?? 0;
+        _awakeUntil = on && minutes > 0 ? DateTime.Now.AddMinutes(minutes) : null;
         AwakeChanged?.Invoke();
     }
 
@@ -1325,8 +1349,9 @@ internal sealed class TopBarWindow : Window
     private void FillBattery(BarFrame frame, Color empty)
     {
         var level = Math.Clamp((_reading?.Battery ?? 0) / 100.0, 0, 1);
+        var low = (Module(BarModuleKind.Battery)?.Option("low", 15, 5, 50) ?? 15) / 100;
         var accent = ((SolidColorBrush)_accent).Color;
-        var tone = _reading is { Charging: true } ? accent : level <= .15 ? Color.FromRgb(232, 106, 98) : level <= .3 ? Color.FromRgb(236, 190, 90) : accent;
+        var tone = _reading is { Charging: true } ? accent : level <= low ? Color.FromRgb(232, 106, 98) : level <= low * 2 ? Color.FromRgb(236, 190, 90) : accent;
         var full = Color.FromArgb(150, tone.R, tone.G, tone.B);
         if (frame.Background is not LinearGradientBrush { IsFrozen: false, GradientStops.Count: 4 } brush)
         {
@@ -1412,13 +1437,13 @@ internal sealed class TopBarWindow : Window
 
     private void ChangeFocus(int minutes)
     {
-        _focusMinutes = Math.Clamp(_focusMinutes + minutes, 5, 120);
+        _focusMinutes = Math.Clamp(_focusMinutes + minutes, 5, 180);
         if (_focusEnds != null) _focusEnds = _focusEnds.Value.AddMinutes(minutes);
         FocusChanged?.Invoke();
     }
 
     /// <summary>Keeps a running focus timer on time while the rest of the bar rests, so it still says when it is over.</summary>
-    internal void TickFocus() { if (_focusEnds != null) ShowFocus(); }
+    internal void TickFocus() { if (_focusEnds != null) ShowFocus(); EndAwake(); }
 
     private void ShowFocus()
     {
@@ -1426,7 +1451,7 @@ internal sealed class TopBarWindow : Window
         if (_focusEnds is { } ends && now >= ends)
         {
             _focusEnds = null; _focusDone = true;
-            if (!IsPreview) System.Media.SystemSounds.Asterisk.Play();
+            if (!IsPreview && Module(BarModuleKind.Focus)?.Option("sound", true) != false) System.Media.SystemSounds.Asterisk.Play();
         }
         var left = _focusEnds is { } end ? end - now : TimeSpan.Zero;
         var text = _focusEnds != null ? $"{(int)left.TotalMinutes}:{left.Seconds:00}" : _focusDone ? "Done" : $"{_focusMinutes}m";
@@ -1438,7 +1463,7 @@ internal sealed class TopBarWindow : Window
                 if (_pilled.Contains(view.Frame)) DressPill(view, view.Frame.IsMouseOver);
                 else if (_focusEnds != null || _focusDone) view.Text.Foreground = _wallpaperAccent; else view.Text.ClearValue(TextBlock.ForegroundProperty);
             }
-            view.Frame.ToolTip = _focusEnds != null ? "Focusing; click to stop, scroll to add or take five minutes"
+            view.Frame.ToolTip = _focusEnds != null ? "Focusing; click to stop, scroll to add or take time"
                 : $"Click to focus for {_focusMinutes} minutes; scroll to change it";
             AutomationProperties.SetItemStatus(view.Frame, _focusEnds != null ? "On" : "Off");
         }
@@ -1446,11 +1471,11 @@ internal sealed class TopBarWindow : Window
 
     private void ShowAwake()
     {
-        Set(BarModuleKind.KeepAwake, true, _awake ? "Awake" : "Off");
+        Set(BarModuleKind.KeepAwake, true, Module(BarModuleKind.KeepAwake) is { } own && IconAlone(own) ? "" : _awake ? "Awake" : "Off");
         foreach (var view in Of(BarModuleKind.KeepAwake))
         {
             if (view.Icon != null) view.Icon.Opacity = _awake ? 1 : .55;
-            view.Frame.ToolTip = _awake ? "Keeping the computer awake; click to let it sleep again" : "Click to keep the computer and screen awake";
+            view.Frame.ToolTip = _awake ? $"Keeping the computer awake{(_awakeUntil is { } until ? $" until {until:t}" : "")}; click to let it sleep again" : "Click to keep the computer and screen awake";
             AutomationProperties.SetItemStatus(view.Frame, _awake ? "On" : "Off");
             if (_pilled.Contains(view.Frame)) DressPill(view, view.Frame.IsMouseOver);
         }
@@ -1471,7 +1496,7 @@ internal sealed class TopBarWindow : Window
         else thread = _typingIn == IntPtr.Zero ? 0 : NativeMethods.GetWindowThreadProcessId(_typingIn, out _);
         var language = (int)((long)GetKeyboardLayout(thread) & 0xFFFF);
         string name;
-        try { name = language == 0 ? "" : new CultureInfo(language).TwoLetterISOLanguageName.ToUpperInvariant(); }
+        try { name = language == 0 ? "" : LayoutName(new CultureInfo(language), Module(BarModuleKind.Keyboard)?.Option("show") ?? ""); }
         catch (CultureNotFoundException) { name = $"{language:X4}"; }
         Set(BarModuleKind.Keyboard, name.Length > 0, name);
     }
@@ -1519,7 +1544,7 @@ internal sealed class TopBarWindow : Window
         }
         _cover.Cursor = Cursors.Hand;
         label.ToolTip = _settings.MediaClick == BarMediaClick.PlayPause ? "Play or pause" : "Open the player";
-        row.MouseWheel += (_, e) => { MediaCommand?.Invoke(e.Delta > 0 ? PlaybackCommand.Previous : PlaybackCommand.Next); e.Handled = true; };
+        if (Module(BarModuleKind.Media)?.Option("scrolls", true) != false) row.MouseWheel += (_, e) => { MediaCommand?.Invoke(e.Delta > 0 ? PlaybackCommand.Previous : PlaybackCommand.Next); e.Handled = true; };
         return row;
     }
 
@@ -1945,17 +1970,17 @@ internal sealed class TopBarWindow : Window
         ShowTitle();
     }
 
-    private void ShowTitle() { Set(BarModuleKind.Title, _titleText.Length > 0, _titleText); UpdateSections(); }
+    private void ShowTitle() { Set(BarModuleKind.Title, _titleText.Length > 0, TitlePart(_titleText, Module(BarModuleKind.Title)?.Option("show") ?? "")); UpdateSections(); }
 
     public void UpdateClock(DateTime now)
     {
         var usual = _settings.Use24Hour ? "HH:mm" : "h:mm tt";
-        // With no date module of its own, the clock shows the date too.
-        if (!_settings.Shows(BarModuleKind.Date)) usual = "ddd d MMM   " + usual;
+        // Unless told otherwise, the clock shows the date too while there is no date module.
+        if (Module(BarModuleKind.Clock)?.Option("date") switch { "yes" => true, "no" => false, _ => !_settings.Shows(BarModuleKind.Date) }) usual = "ddd d MMM   " + usual;
         Set(BarModuleKind.Clock, true, Format(now, _settings.ClockFormat, usual));
-        Set(BarModuleKind.Date, true, Format(now, _settings.DateFormat, "ddd d MMM"));
+        Set(BarModuleKind.Date, true, Format(now, _settings.DateFormat, "ddd d MMM") + (Module(BarModuleKind.Date)?.Option("week", false) == true ? $"  W{ISOWeek.GetWeekOfYear(now)}" : ""));
         foreach (var view in Of(BarModuleKind.Island)) ((BarIsland)view.Content).UpdateClock(Format(now, _settings.ClockFormat, _settings.Use24Hour ? "HH:mm" : "h:mm tt"));
-        ShowLayout(); ShowFocus();
+        ShowLayout(); ShowFocus(); EndAwake();
     }
 
     /// <summary>A module that its style hides stays hidden.</summary>
@@ -1996,10 +2021,10 @@ internal sealed class TopBarWindow : Window
         foreach (var view in Of(BarModuleKind.Island)) ((BarIsland)view.Content).UpdateMusic(_playing);
         foreach (var view in Of(BarModuleKind.Media))
         {
-            view.Frame.Visibility = Show(playing != null);
+            view.Frame.Visibility = Show(playing != null && (playing.IsPlaying || !view.Module.Option("hides", false)));
             if (playing == null) continue;
-            var mark = _settings.MediaStyle == BarMediaStyle.Controls ? "" : playing.IsPlaying ? "♪ " : "⏸ ";
-            view.Text!.Text = mark + playing.Title + (string.IsNullOrWhiteSpace(playing.Artist) ? "" : " – " + playing.Artist);
+            var mark = _settings.MediaStyle == BarMediaStyle.Controls || !view.Module.Option("mark", true) ? "" : playing.IsPlaying ? "♪ " : "⏸ ";
+            view.Text!.Text = mark + playing.Title + (string.IsNullOrWhiteSpace(playing.Artist) || !view.Module.Option("artist", true) ? "" : " – " + playing.Artist);
             if (playing.Artwork == null) _cover.Background = _accent;
             else if ((_cover.Background as ImageBrush)?.ImageSource != playing.Artwork) _cover.Background = new ImageBrush(playing.Artwork) { Stretch = Stretch.UniformToFill };
             _cover.Opacity = playing.IsPlaying ? 1 : .6;
@@ -2026,16 +2051,13 @@ internal sealed class TopBarWindow : Window
             ((BarIsland)view.Content).UpdateVolume(reading.Volume, reading.Muted);
             ((BarIsland)view.Content).UpdateBattery(reading.Battery, reading.Charging);
         }
-        Set(BarModuleKind.Cpu, true, $"{reading.Cpu}%", "CPU");
-        Set(BarModuleKind.Memory, true, $"{reading.Memory}%", "RAM");
-        Set(BarModuleKind.Disk, true, $"{reading.Disk}%", "Disk");
-        Set(BarModuleKind.Network, true, $"↓ {SystemSnapshot.Speed(reading.Down)}  ↑ {SystemSnapshot.Speed(reading.Up)}");
-        Set(BarModuleKind.Uptime, true, SystemSnapshot.Duration(reading.Uptime), "Up");
-        Set(BarModuleKind.Volume, reading.Volume.HasValue, reading.Muted ? "Muted" : $"{reading.Volume}%", reading.Muted ? "" : "Vol");
+        ShowReadings(reading);
+        Set(BarModuleKind.Volume, reading.Volume.HasValue, Module(BarModuleKind.Volume) is { } volume && IconAlone(volume) ? "" : reading.Muted ? "Muted" : $"{reading.Volume}%", reading.Muted ? "" : "Vol");
         foreach (var view in Of(BarModuleKind.Volume)) if (view.Icon != null && view.Module.Icon.Length == 0) view.Icon.Text = reading.Muted ? "\uE74F" : "\uE767";
         DressPills(BarModuleKind.Volume);
         ShowOsd(reading);
-        Set(BarModuleKind.Battery, reading.Battery.HasValue, $"{reading.Battery}%", reading.Charging ? "⚡" : "Bat");
+        var battery = Module(BarModuleKind.Battery);
+        Set(BarModuleKind.Battery, reading.Battery.HasValue && !(reading.Charging && battery?.Option("hides", false) == true), BatteryText(reading, battery?.Option("show") ?? ""), reading.Charging ? "⚡" : "Bat");
         foreach (var view in Of(BarModuleKind.Battery))
         {
             if (view.Icon != null && view.Module.Icon.Length == 0) view.Icon.Text = reading.Charging ? "\uE83E" : "\uE83F";
@@ -2049,7 +2071,7 @@ internal sealed class TopBarWindow : Window
 
     private void ShowWeather()
     {
-        Set(BarModuleKind.Weather, _weather != null, _weather?.Degrees(_weather.Temperature) ?? "");
+        Set(BarModuleKind.Weather, _weather != null, _weather == null ? "" : WeatherText(_weather, Module(BarModuleKind.Weather)?.Option("show") ?? ""));
         foreach (var view in Of(BarModuleKind.Weather))
         {
             if (_weather == null) continue;
