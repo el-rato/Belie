@@ -88,6 +88,14 @@ internal sealed class BarModule
     /// </summary>
     public Dictionary<string, string> Options { get; set; } = new();
 
+    /// <summary>
+    /// The module's own config file, once it has one: "clock" for topbar.clock.conf. What the file says replaces everything
+    /// kept here, and the bar's settings that belong to this kind of module; see BarModuleConfig.
+    /// </summary>
+    public string Config { get; set; } = "";
+    /// <summary>The file as it was when this module was last in line with it, so a change made with an editor since is noticed.</summary>
+    internal string? ConfigText { get; set; }
+
     internal string Option(string name, string usual = "") => Options.GetValueOrDefault(name) is { Length: > 0 } value ? value : usual;
     internal bool Option(string name, bool usual) => bool.TryParse(Options.GetValueOrDefault(name), out var value) ? value : usual;
     internal double Option(string name, double usual, double low, double high)
@@ -110,6 +118,7 @@ internal sealed class BarModule
         Text ??= ""; Command ??= ""; Name ??= ""; Icon ??= ""; Format ??= "";
         OnClick ??= ""; OnRightClick ??= ""; OnMiddleClick ??= ""; OnScrollUp ??= ""; OnScrollDown ??= "";
         Style ??= new();
+        if (!Engine.BarModuleConfig.IsFileName(Config)) Config = "";
         Options = (Options ?? new()).Where(option => option.Value != null).ToDictionary(option => option.Key, option => option.Value);
         Interval = Math.Clamp(Interval, 1, 86400);
     }
@@ -166,6 +175,8 @@ internal sealed class TopBarSettings
     public Dictionary<string, string> RightStyle { get; set; } = new();
     /// <summary>The stylesheet, which is kept in a file of its own.</summary>
     [JsonIgnore] public string Css { get; set; } = "";
+    /// <summary>The bar's own config file as it was when these settings were last in line with it; see BarConfig.</summary>
+    internal string? ConfigText { get; set; }
 
     public bool Use24Hour { get; set; } = true;
     /// <summary>A .NET time format; empty uses the usual one.</summary>
@@ -333,6 +344,9 @@ internal sealed class TopBarSettings
             list.RemoveAll(module => module == null || !Enum.IsDefined(module.Kind) || BarModule.Retired(module.Kind) || !BarModule.Repeats(module.Kind) && !seen.Add(module.Kind));
             foreach (var module in list) module.Normalize();
         }
+        // Two modules never share a file.
+        var files = new HashSet<string>();
+        foreach (var module in Modules) if (module.Config.Length > 0 && !files.Add(module.Config)) module.Config = "";
     }
 
     private static List<BarModule> Chosen(params (BarModuleKind Kind, bool? Show)[] modules)

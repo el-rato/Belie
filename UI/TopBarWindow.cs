@@ -776,7 +776,7 @@ internal sealed partial class TopBarWindow : Window
     private bool JoinIsland(View view)
     {
         if (view.Module.Kind != BarModuleKind.System || view.Module.Style.Count > 0 || view.Module.Text.Length > 0 || !view.Module.Option("joins", true) || IslandBeside(view) is not { } beside) return false;
-        var own = Look(BarIsland.Declarations(_settings), beside.Island.Element);
+        var own = Look(BarIsland.Declarations(_settings).Concat(Module(BarModuleKind.Island)?.Style ?? new()), beside.Island.Element);
         var size = Math.Max(10, own.Height ?? _settings.Height - _bar.Padding.Top - _bar.Padding.Bottom);
         var frame = view.Frame;
         frame.Background = own.Background ?? _fill;
@@ -1043,7 +1043,10 @@ internal sealed partial class TopBarWindow : Window
         return row;
     }
 
-    private void ShowTeam()
+    /// <summary>How wide the widest module is drawn, for a picture that fits it.</summary>
+    internal double WidestModule => _views.Select(view => view.Frame.ActualWidth).DefaultIfEmpty().Max();
+
+    internal void ShowTeam()
     {
         var view = _views.FirstOrDefault(item => item.Module.Kind == BarModuleKind.Team);
         if (view == null) return;
@@ -1051,7 +1054,7 @@ internal sealed partial class TopBarWindow : Window
         var creatures = CreaturePack.Installed();
         var leader = state.Members.ElementAtOrDefault(state.Leader) is { } member ? creatures.FirstOrDefault(creature => creature.Id == member.Id) : null;
         // On the bar it only swaps frames, slowly, so the bar stays calm.
-        var moves = view.Module.Option("moves", true);
+        var moves = !IsPreview && view.Module.Option("moves", true);
         CreatureSprite.Animate(_teamSprite, moves ? leader : null, lively: false);
         if (!moves && leader != null) _teamSprite.Source = CreatureSprite.Frames(leader).FirstOrDefault();
         _teamSprite.Visibility = Show(leader != null);

@@ -1,5 +1,20 @@
 # Belie patch notes
 
+## [5.5.0] - 2026-12-24 - Ready-made looks and a config file for each module and the bar
+
+### Added
+
+- **Ready-made looks for each module.** Click a module under **Top bar → Modules** and pick a look made for it: a ring for the processor or screen time, a digital clock, a black notch for Pulse, a keycap for the keyboard layout. Each is shown as a picture on your own bar.
+- **A config file for each module.** *Open the config file* opens a small text file with everything that module can show and do: sizes in px, colors, fonts, what it shows, limits and clicks. Every line says what it means and what it takes. The bar follows when you save it, and Belie names any line it does not understand.
+
+### Changed
+
+- **The Style tab works the same way.** Pick a shape, a text and colors from pictures of the bar, and mix them as you like. Height, margins and other sizes, position, hiding, font, colors and the styles of the left, center and right parts are in one config file for the whole bar.
+- **One place to change a module.** The sliders, lists and boxes on the module pages are gone, because the config file does all of it. A look you pick is written into the file, and your own notes in it stay. Everything you had chosen is kept: it is filled in when the file is made, and a look of your own shows as *Yours* beside the ready-made ones.
+- **Weather's location is a button** on its page, since it is a permission. The place itself is in the config file.
+
+Read these notes offline at **Settings → App updates → What’s new**.
+
 ## [5.4.0] - 2026-12-24 - Settings that fit each module
 
 ### Added

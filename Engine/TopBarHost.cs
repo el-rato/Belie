@@ -114,7 +114,8 @@ internal sealed class TopBarHost : IWorkspaceTransition, IDisposable
             var watcher = new FileSystemWatcher(Path.GetDirectoryName(_store.FilePath)!, Path.GetFileNameWithoutExtension(_store.FilePath) + ".*");
             void Seen(object sender, FileSystemEventArgs e)
             {
-                if (e.FullPath.Equals(_store.FilePath, StringComparison.OrdinalIgnoreCase) || e.FullPath.Equals(_store.CssPath, StringComparison.OrdinalIgnoreCase))
+                if (e.FullPath.Equals(_store.FilePath, StringComparison.OrdinalIgnoreCase) || e.FullPath.Equals(_store.CssPath, StringComparison.OrdinalIgnoreCase)
+                    || e.FullPath.EndsWith(".conf", StringComparison.OrdinalIgnoreCase))
                     if (!_dispatcher.HasShutdownStarted) _dispatcher.BeginInvoke(() => { if (!_disposed) { _reload.Stop(); _reload.Start(); } });
             }
             watcher.Changed += Seen; watcher.Created += Seen; watcher.Renamed += Seen; watcher.Deleted += Seen;

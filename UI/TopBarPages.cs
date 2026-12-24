@@ -56,8 +56,6 @@ internal abstract class BarSettingsPage : SettingsPage<TopBarSettings>
     }
 }
 
-internal enum WeatherFrom { Here, Place, Off }
-
 internal sealed partial class TopBarPage : BarSettingsPage
 {
     private static readonly (BarModuleKind Kind, string Name, string About)[] ModuleNames =
@@ -95,6 +93,7 @@ internal sealed partial class TopBarPage : BarSettingsPage
         : base("Top bar", "Pick what the bar shows and how it looks. Changes appear on the bar straight away.", store, start)
     {
         StartLooks();
+        StartModuleLooks();
         Reload();
     }
 
@@ -108,7 +107,7 @@ internal sealed partial class TopBarPage : BarSettingsPage
             Hint("Workspaces are off, so their module stays hidden. They can be turned on under Workspaces.");
         Switch("Primary monitor only", "TopBarPrimaryOnly", settings.PrimaryMonitorOnly, (to, value) => to.PrimaryMonitorOnly = value);
         Heading("On the bar");
-        Hint("Click a module for its own settings. Drag it to move it, or onto the bin to take it off the bar.");
+        Hint("Click a module for its looks and its config file. Drag it to move it, or onto the bin to take it off the bar.");
         var lists = new[] { settings.Left!, settings.Center!, settings.Right! };
         for (var part = 0; part < 3; part++)
         {
@@ -135,7 +134,12 @@ internal sealed partial class TopBarPage : BarSettingsPage
         }
         ShowModules();
         Bin();
-        OnSave(to => (to.Left, to.Center, to.Right) = (Copy(0), Copy(1), Copy(2)));
+        OnSave(to =>
+        {
+            (to.Left, to.Center, to.Right) = (Copy(0), Copy(1), Copy(2));
+            // The files know more than this page, which may have been open for a while.
+            foreach (var module in to.Modules) Bar.ReadConfig(module, to);
+        });
         _edited = null; Editor(_editor, null);
         Detach(_editor); Add(_editor);
         Heading("Start from a set");
@@ -144,102 +148,9 @@ internal sealed partial class TopBarPage : BarSettingsPage
         Add(sets);
 
         Tab("Style");
-        Pick("Position", "TopBarEdge", new[] { new Choice<TopBarEdge>(TopBarEdge.Top, "Top"), new(TopBarEdge.Bottom, "Bottom") }, settings.Edge, (to, value) => to.Edge = value);
-        Switch("Draw over windows and hide while one is under the bar", "TopBarAutoHide", settings.AutoHide, (to, value) => to.AutoHide = value);
-        Hint("Windows get the whole screen. Rest the pointer at the edge for a moment to bring the bar back, so a quick click on a browser tab still reaches the browser. Off, the bar keeps its own strip like the taskbar.");
-        Pick("Style", "TopBarStyle", new[] { new Choice<TopBarStyle>(TopBarStyle.Islands, "Floating islands"), new(TopBarStyle.Pills, "Separate pills"), new(TopBarStyle.Solid, "Solid bar") },
-            settings.Style, (to, value) => to.Style = value);
-        Slide("Height", "TopBarHeight", 24, 64, 1, settings.Height, " px", (to, value) => to.Height = value);
-        Slide("Space around the bar", "TopBarMargin", 0, 32, 1, settings.BarMargin, " px", (to, value) => to.BarMargin = value);
-        Slide("Roundness", "TopBarRadius", 0, 32, 1, settings.CornerRadius, " px", (to, value) => to.CornerRadius = value);
-        Slide("Space between modules", "TopBarSpacing", 2, 48, 1, settings.ModuleSpacing, " px", (to, value) => to.ModuleSpacing = value);
-        Slide("Border", "TopBarBorder", 0, 4, .5, settings.BorderWidth, " px", (to, value) => to.BorderWidth = value);
-        Heading("Text");
-        var fonts = FontBox(settings.FontFamily, _ => Changed());
-        OnSave(to => to.FontFamily = fonts.Text.Trim());
-        Row("Font", "TopBarFont", fonts);
-        Slide("Text size", "TopBarFontSize", 9, 24, .5, settings.FontSize, " pt", (to, value) => to.FontSize = value);
-        Switch("Bold", "TopBarBold", settings.Bold, (to, value) => to.Bold = value);
-        Switch("Icons", "TopBarIcons", settings.ShowIcons, (to, value) => to.ShowIcons = value);
-        Heading("Colors");
-        Pick("Colors from", "TopBarColors", new[] { new Choice<TopBarColors>(TopBarColors.Custom, "The choices below"), new(TopBarColors.Wallpaper, "The wallpaper") },
-            settings.Colors, (to, value) => to.Colors = value);
-        var background = Color("Background", "TopBarBackground", settings.BackgroundColor, (to, value) => to.BackgroundColor = value);
-        var text = Color("Text", "TopBarText", settings.TextColor, (to, value) => to.TextColor = value);
-        var accent = Color("Accent", "TopBarAccent", settings.AccentColor, (to, value) => to.AccentColor = value);
-        var border = Color("Border color", "TopBarBorderColor", settings.BorderColor, (to, value) => to.BorderColor = value);
-        Slide("Opacity", "TopBarOpacity", 20, 100, 1, Math.Round(settings.Opacity * 100), "%", (to, value) => to.Opacity = value / 100);
-        Hint("Palettes");
-        var palettes = new WrapPanel();
-        foreach (var theme in UiAppearance.Themes)
-        {
-            Border Dot(string color) => new() { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 3, 0),
-                Background = (SolidColorBrush)new BrushConverter().ConvertFromString(color)! };
-            var face = new StackPanel { Orientation = Orientation.Horizontal };
-            face.Children.Add(Dot(theme.Background)); face.Children.Add(Dot(theme.Accent));
-            face.Children.Add(new TextBlock { Text = theme.Name, FontSize = 12, Margin = new Thickness(4, 0, 0, 0) });
-            var button = Press("", "TopBarPalette" + theme.Name, () =>
-            { (background.Text, text.Text, accent.Text, border.Text) = (theme.Background, theme.Text, theme.Accent, theme.Border); });
-            button.Content = face; AutomationProperties.SetName(button, theme.Name + " palette");
-            palettes.Children.Add(button);
-        }
-        Add(palettes);
-        BuildParts(settings);
+        BarLooks(settings);
 
         BuildStylesheet();
-    }
-
-    /// <summary>Two cards, each a small picture of the shape, so the difference shows at a glance.</summary>
-    private void ShapePicker(IslandShape value)
-    {
-        var chosen = value;
-        var cards = new StackPanel { Orientation = Orientation.Horizontal };
-        var buttons = new List<(Button Card, IslandShape Shape)>();
-        void Show()
-        {
-            foreach (var (card, shape) in buttons)
-            {
-                var on = shape == chosen;
-                card.SetResourceReference(BackgroundProperty, on ? "AccentSubtleBrush" : "CardHoverBrush");
-                card.SetResourceReference(BorderBrushProperty, on ? "AccentBrush" : "CardEdgeBrush");
-                card.SetResourceReference(ForegroundProperty, on ? "AccentTextBrush" : "TextPrimaryBrush");
-            }
-        }
-        foreach (var (shape, name) in new[] { (IslandShape.Island, "Island"), (IslandShape.Notch, "Notch") })
-        {
-            // A strip of screen with its top edge, and the shape on it: floating below the edge, or hanging from it.
-            var screen = new Grid { Width = 88, Height = 34, ClipToBounds = true };
-            var edge = new Border { Height = 2, VerticalAlignment = VerticalAlignment.Top, Opacity = .5 };
-            edge.SetResourceReference(Border.BackgroundProperty, "TextSecondaryBrush");
-            var form = new BarFrame { Width = 44, Height = 14, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
-                CornerRadius = new CornerRadius(7), Margin = new Thickness(0, shape == IslandShape.Notch ? 0 : 9, 0, 0) };
-            form.Shape(shape == IslandShape.Notch, false);
-            form.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
-            screen.Children.Add(edge); screen.Children.Add(form);
-            var face = new StackPanel();
-            face.Children.Add(screen);
-            face.Children.Add(new TextBlock { Text = name, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
-            var card = Press("", "IslandShape" + name, () => { chosen = shape; Show(); Changed(); });
-            card.Content = face; card.Padding = new Thickness(14, 10, 14, 8); card.BorderThickness = new Thickness(1.5);
-            AutomationProperties.SetName(card, name);
-            buttons.Add((card, shape));
-            cards.Children.Add(card);
-        }
-        Show();
-        OnSave(to => to.IslandShape = chosen);
-        Row("Shape", "IslandShape", cards);
-    }
-
-    internal static string PlayerName(NowPlayingLayout layout) => layout switch
-    {
-        NowPlayingLayout.Cover => "Full cover", NowPlayingLayout.Vinyl => "Vinyl record", NowPlayingLayout.Ring => "Progress ring", _ => layout.ToString()
-    };
-
-    private static string Format(string format, string label)
-    {
-        if (format.Length == 0) return format;
-        try { DateTime.Now.ToString(format.Length == 1 ? "%" + format : format, CultureInfo.CurrentCulture); return format; }
-        catch (FormatException) { throw new FormatException(label + " is not a time format."); }
     }
 
     private List<BarModule> Copy(int part) => _modules[part].Select(module => module.Copy()).ToList();

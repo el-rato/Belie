@@ -20,6 +20,10 @@ internal sealed class BarRice
     {
         var next = JsonSerializer.Deserialize<TopBarSettings>(JsonSerializer.Serialize(Look, JsonOptions.Shared), JsonOptions.Shared)!;
         next.Css = Css;
+        // The bar's own config file takes the look on, with the notes in it kept.
+        next.ConfigText = current.ConfigText;
+        // A look carries what a module's config file says, not the file, which belongs to whoever has it.
+        foreach (var module in (next.Left ?? new()).Concat(next.Center ?? new()).Concat(next.Right ?? new())) if (module != null) module.Config = "";
         next.Enabled = current.Enabled; next.PrimaryMonitorOnly = current.PrimaryMonitorOnly; next.Edge = current.Edge;
         next.Use24Hour = current.Use24Hour; next.WeatherPlace = current.WeatherPlace; next.WeatherFahrenheit = current.WeatherFahrenheit;
         next.MediaClick = current.MediaClick; next.PlayerLayout = current.PlayerLayout;

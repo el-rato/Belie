@@ -158,17 +158,20 @@ internal sealed partial class TopBarPage
     {
         if (_drawing) return;
         _drawing = true;
-        try
-        {
-            if (_wallpaper == null)
-            {
-                var path = WallpaperTransition.CurrentWallpaper().Path;
-                if (File.Exists(path)) (_wallpaper, _wallpaperColors) = await Task.Run(() => (Small(path), WallpaperColors.Read(path)));
-            }
-        }
-        catch (Exception ex) { Logger.Warn("The wallpaper could not be read for the looks: " + ex.Message); }
+        await ReadWallpaper();
         try { while (IsVisible && DrawNext()) await Dispatcher.Yield(DispatcherPriority.Background); }
         finally { _drawing = false; }
+    }
+
+    private async Task ReadWallpaper()
+    {
+        try
+        {
+            if (_wallpaper != null) return;
+            var path = WallpaperTransition.CurrentWallpaper().Path;
+            if (File.Exists(path)) (_wallpaper, _wallpaperColors) = await Task.Run(() => (Small(path), WallpaperColors.Read(path)));
+        }
+        catch (Exception ex) { Logger.Warn("The wallpaper could not be read for the looks: " + ex.Message); }
     }
 
     internal bool DrawNext()

@@ -17,40 +17,6 @@ namespace WallpaperProfiles.UI;
 /// <summary>Fields that offer choices instead of an empty box to type into.</summary>
 internal abstract partial class SettingsPage<T>
 {
-    private const string CustomFormat = "\u0001custom";
-
-    /// <summary>
-    /// A time or date format chosen from examples of today's date. "Custom" shows a box for a format of your own,
-    /// and typing in that box picks Custom.
-    /// </summary>
-    protected TextBox FormatPick(string label, string id, string value, IEnumerable<string> formats, Action<T, string> set, string usual)
-    {
-        static string Example(string format) => DateTime.Now.ToString(format.Length == 1 ? "%" + format : format, CultureInfo.CurrentCulture);
-        var known = formats.ToList();
-        var choices = new List<Choice<string>> { new("", $"Usual ({usual})") };
-        choices.AddRange(known.Select(format => new Choice<string>(format, Example(format))));
-        choices.Add(new(CustomFormat, "Custom…"));
-        var pick = new ComboBox { ItemsSource = choices, Width = 220 };
-        pick.SelectedItem = choices.FirstOrDefault(choice => choice.Value == value) ?? choices[^1];
-        var custom = new TextBox { Text = known.Contains(value) ? "" : value, Width = 220, Margin = new Thickness(0, 4, 0, 0), ToolTip = "A .NET date and time format" };
-        Placeholder.SetText(custom, "e.g. ddd HH:mm");
-        void ShowCustom() => custom.Visibility = Equals((pick.SelectedItem as Choice<string>)?.Value, CustomFormat) ? Visibility.Visible : Visibility.Collapsed;
-        pick.SelectionChanged += (_, _) => { ShowCustom(); Changed(); };
-        custom.TextChanged += (_, _) =>
-        {
-            if (custom.IsVisible || custom.Text.Length > 0) pick.SelectedItem = choices[^1];
-            Changed();
-        };
-        ShowCustom();
-        OnSave(settings => set(settings, pick.SelectedItem is Choice<string> { Value: CustomFormat } ? custom.Text.Trim() : ((Choice<string>?)pick.SelectedItem)?.Value ?? ""));
-        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        stack.Children.Add(pick); stack.Children.Add(custom);
-        Row(label, id + "Pick", stack);
-        AutomationProperties.SetAutomationId(pick, id + "Pick"); AutomationProperties.SetName(pick, label);
-        AutomationProperties.SetAutomationId(custom, id); AutomationProperties.SetName(custom, label + ", custom");
-        return custom;
-    }
-
     /// <summary>
     /// A list of apps shown as chips, added from the apps that are open now or by name. With workspaces, each app
     /// also gets the workspace it belongs to. The value is kept as text, "Spotify, Discord" or "firefox: 2, spotify: 3".

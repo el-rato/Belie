@@ -182,32 +182,57 @@ public sealed partial class LibraryWindowTests
         Assert.Equal(new[] { "Spotify", "Discord" }, saved.PinnedApps);
 
         // The other page was open all along and must not undo any of that.
-        Find<TextBox>(bar, "TopBarAccent").Text = "pink"; Find<Slider>(bar, "TopBarHeight").Value = 44;
-        Assert.False(bar.SaveNow());
+        void Put(string file, string key, string value) => File.WriteAllLines(file, File.ReadAllLines(file).Where(line => !line.StartsWith(key + " =")).Append(key + " = " + value));
+        var barFile = bar.PrepareBarConfig()!;
+        Assert.Equal("topbar.bar.conf", Path.GetFileName(barFile));
+        Put(barFile, "accent", "pink"); Put(barFile, "height", "44px"); bar.FollowConfig();
+        Assert.Contains("accent", Find<TextBlock>(bar, "BarConfigProblems").Text);
         Assert.Equal("#DDF79D", store.Load().AccentColor); Assert.Equal(44, store.Load().Height);
-        Find<TextBox>(bar, "TopBarAccent").Text = "#FF88AA";
+        Put(barFile, "accent", "#FF88AA");
         Assert.True(bar.SaveNow());
         Assert.Equal("#FF88AA", store.Load().AccentColor); Assert.Equal(4, store.Load().WorkspaceCount); Assert.Equal("Mail", store.Load().WorkspaceName(2));
         // The clock's settings are in the clock's own editor.
         Assert.DoesNotContain(Within<TextBox>(bar), item => AutomationProperties.GetAutomationId(item) == "TopBarClockFormat");
         bar.Edit(bar.Modules(1).Single(module => module.Kind == BarModuleKind.Clock));
-        Find<TextBox>(bar, "TopBarClockFormat").Text = "%";
-        Assert.False(bar.SaveNow());
-        Find<TextBox>(bar, "TopBarClockFormat").Text = "HH:mm:ss";
-        // Opening another module keeps the change that was still waiting to be saved.
-        bar.Edit(bar.Modules(0).Single(module => module.Kind == BarModuleKind.Title));
-        Assert.Equal("HH:mm:ss", store.Load().ClockFormat);
-        Find<ComboBox>(bar, "OptionShow").SelectedIndex = 1;
+        var clockFile = bar.PrepareConfig(bar.Modules(1).Single(module => module.Kind == BarModuleKind.Clock))!;
+        Put(clockFile, "time-format", "%"); bar.FollowConfig();
+        Assert.Contains("time-format", Find<TextBlock>(bar, "ModuleConfigProblems").Text); Assert.Equal("", store.Load().ClockFormat);
+        // The page saves other things while the file is being changed, and must not undo that.
+        Put(clockFile, "time-format", "HH:mm:ss");
         Assert.True(bar.SaveNow());
         Assert.Equal("HH:mm:ss", store.Load().ClockFormat);
+        bar.Edit(bar.Modules(0).Single(module => module.Kind == BarModuleKind.Title));
+        var titleFile = bar.PrepareConfig(bar.Modules(0).Single(module => module.Kind == BarModuleKind.Title))!;
+        Put(titleFile, "show", "document");
         Assert.Equal("document", store.Load().Modules.Single(module => module.Kind == BarModuleKind.Title).Option("show"));
-        Find<ComboBox>(bar, "OptionShow").SelectedIndex = 0;
+        Assert.True(bar.SaveNow());
+        Assert.Contains("show = document", File.ReadAllLines(titleFile)); Assert.Contains("time-format = HH:mm:ss", File.ReadAllLines(clockFile));
+        Put(titleFile, "show", "all");
         bar.Edit(null);
         Assert.True(bar.SaveNow());
         Assert.Empty(store.Load().Modules.Single(module => module.Kind == BarModuleKind.Title).Options);
-        Find<Button>(bar, "TopBarPaletteNord").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        // What the Workspaces page changes goes into the module's file, which would undo it otherwise.
+        bar.Edit(bar.Modules(0).Single(module => module.Kind == BarModuleKind.Workspaces));
+        var spacesFile = bar.PrepareConfig(bar.Modules(0).Single(module => module.Kind == BarModuleKind.Workspaces))!;
+        spaces.Reload();
+        Find<Slider>(spaces, "TopBarDot").Value = 11; Find<CheckBox>(spaces, "TopBarHideEmpty").IsChecked = true;
+        Assert.True(spaces.SaveNow());
+        Assert.Equal((11d, true), (store.Load().WorkspaceDot, store.Load().HideEmptyWorkspaces)); Assert.Contains("dot-size = 11px", File.ReadAllLines(spacesFile));
         Assert.True(bar.SaveNow());
-        Assert.Equal("#88C0D0", store.Load().AccentColor);
+        Assert.Equal(11, store.Load().WorkspaceDot);
+        bar.Edit(null);
+        void Choose(string look) => Find<Button>(bar, look).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        File.AppendAllText(barFile, "# my own note\n");
+        Choose("BarColorsNord");
+        Assert.Equal(("#88C0D0", 44d), (store.Load().AccentColor, store.Load().Height));
+        Assert.Contains("accent = #88C0D0", File.ReadAllLines(barFile)); Assert.Contains("# my own note", File.ReadAllLines(barFile));
+        // Each set leaves the others alone, and what was there can be had back.
+        Choose("BarShapeFloating"); Choose("BarTextBold");
+        Assert.Equal((TopBarStyle.Solid, 40d, true, "#88C0D0"), (store.Load().Style, store.Load().Height, store.Load().Bold, store.Load().AccentColor));
+        Assert.Equal("Chosen", AutomationProperties.GetItemStatus(Find<Button>(bar, "BarShapeFloating")));
+        Choose("BarShapeYours");
+        Assert.Equal((TopBarStyle.Islands, 44d), (store.Load().Style, store.Load().Height));
+        Choose("BarTextUsual");
 
         // Modules: add, move along and into the next part, and start over from a set.
         Assert.DoesNotContain(bar.Available(), item => item.Kind == BarModuleKind.Clock);
