@@ -216,9 +216,15 @@ public sealed partial class LibraryWindowTests
         var page = new TopBarPage(store, _ => { });
         Assert.Equal("#clock { color: red; }", ById<TextBox>(page, "TopBarCss").Text);
         while (page.DrawNext()) { }
-        Assert.All(Within<Image>(page), picture => Assert.True(((BitmapSource)picture.Source).PixelWidth > 1000));
+        Assert.All(Within<Image>(page).Take(BarRice.BuiltIn.Count), picture => Assert.True(((BitmapSource)picture.Source).PixelWidth > 1000));
+        // The rest are the looks of the Style tab.
+        while (page.DrawNextModuleLook()) { }
+        Assert.All(Within<Image>(page), picture => Assert.NotNull(picture.Source));
 
+        // A whole look goes into the bar's own file as well, which would undo it otherwise.
+        var barFile = page.PrepareBarConfig()!;
         Press(page, "LookMochapills");
+        Assert.Contains($"height = {BarRice.BuiltIn.Single(rice => rice.Name == "Mocha pills").Look.Height}px", File.ReadAllLines(barFile));
         var saved = store.Load();
         var mocha = BarRice.BuiltIn.Single(rice => rice.Name == "Mocha pills");
         Assert.Equal(mocha.Css, saved.Css); Assert.Equal(mocha.Look.Height, saved.Height); Assert.Equal(profile, saved.WorkspaceProfiles[1]); Assert.Equal(4, saved.WorkspaceCount);
@@ -250,32 +256,56 @@ public sealed partial class LibraryWindowTests
         page.AddModule(BarModuleKind.Script, 2);
         var module = page.Modules(2)[^1];
         page.Edit(module);
-        ById<TextBox>(page, "ModuleCommand").Text = "echo mail"; ById<TextBox>(page, "ModuleInterval").Text = "30";
-        ById<TextBox>(page, "ModuleColor").Text = "@accent"; ById<TextBox>(page, "ModuleBackground").Text = "#12345";
-        ById<TextBox>(page, "ModuleRightClick").Text = "belie:wallpapers"; ById<TextBox>(page, "ModuleName").Text = "my mail";
-        ById<ComboBox>(page, "ModuleFontFamily").SelectedItem = BarFonts.Names().First(name => name == "Consolas");
-        ById<ComboBox>(page, "TopBarPart").SelectedIndex = 2;
-        ById<TextBox>(page, "PartShape").Text = "notch";
+        // Everything is in the module's own file, which any editor changes.
+        var config = page.PrepareConfig(module)!;
+        Assert.Equal("topbar.script.conf", Path.GetFileName(config));
+        File.AppendAllText(config, "command = echo mail\nevery = 30\ncolor = @accent\nbackground = #12345\nfont-family = Consolas\nright-click = belie:wallpapers\nname = my mail\n");
+        page.FollowConfig();
+        Assert.Contains("#12345", ById<TextBlock>(page, "ModuleConfigProblems").Text);
+        Assert.NotNull(ById<Button>(page, "ModuleLookYours"));
+        File.AppendAllText(page.PrepareBarConfig()!, "center.shape = notch\n");
         ById<TextBox>(page, "TopBarCss").Text = "bar { padding: 3px; }";
         Assert.True(page.SaveNow());
         saved = store.Load();
         var script = saved.Right![^1];
         Assert.Equal(("echo mail", 30, "belie:wallpapers", "mymail"), (script.Command, script.Interval, script.OnRightClick, script.Name));
-        Assert.Equal(new Dictionary<string, string> { ["color"] = "@accent", ["font-family"] = "Consolas" }, script.Style);
+        Assert.Equal(new Dictionary<string, string> { ["color"] = "@accent", ["background"] = "#12345", ["font-family"] = "Consolas" }, script.Style);
+        // A ready-made look changes the look in the file and leaves its clicks and notes.
+        File.AppendAllText(config, "# my own note\n");
+        page.Edit(module);
+        Press(page, "ModuleLookTerminal");
+        Assert.True(page.SaveNow());
+        var written = File.ReadAllText(config);
+        Assert.Contains("\nright-click = belie:wallpapers", written); Assert.Contains("# my own note", written); Assert.Contains("\nfont-family = Cascadia Mono, Consolas", written);
+        script = store.Load().Right![^1];
+        Assert.Equal(("-", "#07130b", "belie:wallpapers"), (script.Icon, script.Style["background"], script.OnRightClick));
+        Press(page, "ModuleLookYours");
+        Assert.True(page.SaveNow());
+        Assert.Equal("Consolas", store.Load().Right![^1].Style["font-family"]);
         Assert.Equal("notch", saved.CenterStyle["shape"]); Assert.Equal("bar { padding: 3px; }", saved.Css);
         // Every kind of module can be edited; retired ones are dropped when settings load, so the editor never meets them.
         foreach (var kind in Enum.GetValues<BarModuleKind>().Where(kind => !BarModule.Retired(kind)))
         {
             page.Edit(new BarModule(kind));
-            // Each has settings of its own, outside the folds every module shares.
+            // Looks and the config file, and nothing to adjust by hand: that is what the file is for.
             var editor = (StackPanel)ById<Button>(page, "ModuleDone").Parent;
-            Assert.True(editor.Children.OfType<Border>().Any(), kind + " has no settings of its own");
+            Assert.Empty(Within<Slider>(editor)); Assert.Empty(Within<ComboBox>(editor)); Assert.Empty(Within<TextBox>(editor)); Assert.Empty(Within<CheckBox>(editor));
+            Assert.NotNull(ById<Button>(page, "ModuleConfigOpen")); Assert.NotNull(ById<Button>(page, "ModuleLookLikethebar"));
         }
         // The ring is one click away in the screen time module.
-        page.Edit(new BarModule(BarModuleKind.ScreenTime));
-        Press(page, "TopBarScreenTimeStyleRing");
+        page.AddModule(BarModuleKind.ScreenTime, 2);
+        page.Edit(page.Modules(2)[^1]);
+        Press(page, "ModuleLookRing");
+        Assert.Equal(ScreenTimeStyle.Ring, store.Load().ScreenTimeStyle);
         Assert.True(page.SaveNow());
         Assert.Equal(ScreenTimeStyle.Ring, store.Load().ScreenTimeStyle);
+        Assert.Equal("Chosen", AutomationProperties.GetItemStatus(ById<Button>(page, "ModuleLookRing")));
+        Assert.Contains("show-as = ring", File.ReadAllLines(Path.Combine(Path.GetDirectoryName(config)!, "topbar.screen-time.conf")));
+        // An app picked for a launcher goes into its file.
+        page.AddModule(BarModuleKind.Launcher, 2);
+        page.OpenWith(page.Modules(2)[^1], store.Load(), @"C:\Tools\Paint.exe");
+        var launcher = store.Load().Right![^1];
+        Assert.Equal(("\"C:\\Tools\\Paint.exe\"", "Paint"), (launcher.Command, launcher.Text));
         page.Reload();
 
         if (RiceExport is not { } export) return;

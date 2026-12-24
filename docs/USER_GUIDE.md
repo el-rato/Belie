@@ -163,6 +163,10 @@ C:\Users\YOURNAME\AppData\Roaming\Belie\
 - `cache\` — the staged copy of the currently applied wallpaper (kept short-lived and small;
   safe to clear while the app is closed).
 - `topbar.json`, `topbar.css` — the top bar and workspaces, and the bar's stylesheet.
+- `topbar.bar.conf` — the config file of the bar as a whole: position, sizes, font, colors and parts. Made from **Top bar → Style**.
+- `topbar.clock.conf` and others like it — the config file of one module on the bar, made when you first open it from
+  **Top bar → Modules** or pick a look there. It has everything that module can show and do, with a line on what each means.
+  A line is `key = value`, and one that starts with `#`, or is missing, is as usual. Deleting the file keeps what the module has now.
 - `wellbeing\` — screen time: app names and seconds for each day, kept only while the module is on the bar.
 - `logs\` — rolling log files (old ones deleted after 14 days).
 

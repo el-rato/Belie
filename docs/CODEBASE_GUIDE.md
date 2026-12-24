@@ -47,7 +47,9 @@ Use your editor's **Go to definition** on each called method. **Find all referen
 | Top bar rendering and docking | `UI/TopBarWindow.cs`, `Infrastructure/AppBar.cs` |
 | Top bar and Workspaces pages | `UI/TopBarPages.cs`, on the self-saving form in `UI/SettingsPage.cs`; values in `Models/TopBarSettings.cs` |
 | Bar looks, module and part editors | `Engine/BarRice.cs`, `UI/TopBarPage.Looks.cs`, `UI/TopBarPage.Editing.cs`, `UI/BarPreview.cs` |
-| Settings of one kind of module | the editor in `UI/TopBarPage.Modules.cs`, what they do in `UI/TopBarWindow.Options.cs`; kept in `BarModule.Options` |
+| Settings of one kind of module | the keys in `Engine/BarModuleConfig.Keys.cs`, what they do in `UI/TopBarWindow.Options.cs`; kept in the config file, `BarModule.Options` and `TopBarSettings` |
+| Ready-made looks and config file of one module (`topbar.<name>.conf`) | `Engine/BarModuleLooks.cs`, `UI/TopBarPage.ModuleLooks.cs`; what each kind can be set to in `Engine/BarModuleConfig.Keys.cs`, reading and writing the file in `Engine/BarModuleConfig.cs`; `TopBarStore` lays the files over `topbar.json` |
+| Looks and config file of the whole bar (`topbar.bar.conf`), the Style tab | `Engine/BarConfig.cs`, on the same engine as the modules' files |
 | Bar stylesheet (`topbar.css`), fonts, shapes | `Engine/BarStylesheet.cs`, `UI/BarFrame.cs` |
 | Bar island, script modules | `UI/BarIsland.cs`, `Engine/BarScripts.cs` |
 | Wallpaper switcher and its keys | `UI/WallpaperSwitcher.cs`, `UI/SwitcherDeck.cs`, `UI/SwitcherFan.cs`, `UI/SwitcherZoom.cs`, `UI/SwitcherPage.cs`, `Engine/WallpaperKeys.cs` |

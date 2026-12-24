@@ -80,10 +80,4 @@ internal static class BarFonts
         var clean = string.Join(", ", names.Split(',').Select(name => name.Trim().Trim('"', '\'')).Where(name => name.Length > 0));
         return new System.Windows.Media.FontFamily((clean.Length > 0 ? clean + ", " : "") + "Segoe UI, Segoe UI Symbol, Segoe MDL2 Assets");
     }
-
-    public static IReadOnlyList<string> Names()
-    {
-        Refresh();
-        return Private.Keys.Concat(Fonts.SystemFontFamilies.Select(family => family.Source)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToArray();
-    }
 }

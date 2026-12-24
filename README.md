@@ -84,6 +84,7 @@ Pick one of eight looks and make it yours. Every module, part and workspace dot 
 - **Out of the way when you work.** The bar draws over your windows and slides away while one is under it. Rest the pointer at the top edge to bring it back, or give it its own strip like the taskbar.
 - **An island that grows** to show a new track, the volume or the workspace.
 - **25 kinds of module:** workspaces, window title, clock, media, visualizer, CPU, memory, disk, network, volume, battery, weather, screen time, a focus timer, a system panel, launchers, your own text and scripts, and more.
+- **Ready-made looks and a config file for every module,** with everything it can show and do in plain `key = value` lines.
 - **A live stylesheet.** The bar follows as you type, or as you save the file in any editor.
 - **Clicks and scrolls** on any module can run a command or a Belie action, such as `belie:wallpapers` or `belie:next-track`.
 
