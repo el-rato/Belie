@@ -30,6 +30,17 @@ public sealed class ClockWidgetTests
         Assert.All(analyzer.Read(1300), value => Assert.Equal(0f, value));
     }
 
+    [Fact]
+    public void Spectrum_StaysSilent_WhenWindowsAudioFailsWithANullReference()
+    {
+        // E_POINTER from Windows audio reaches .NET as this exception, not as a COMException.
+        var error = System.Runtime.InteropServices.Marshal.GetExceptionForHR(unchecked((int)0x80004003))!;
+        Assert.IsType<NullReferenceException>(error);
+        using var audio = new DesktopAudioSpectrum(() => throw error);
+        Assert.All(audio.Read(), value => Assert.Equal(0f, value));
+        Assert.NotNull(audio.Error);
+    }
+
     private static float[] AnalyzeTone(int frequency)
     {
         var analyzer = new SpectrumAnalyzer();

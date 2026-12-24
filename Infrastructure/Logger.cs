@@ -29,7 +29,7 @@ internal static class Logger
     public static void Warn(string message) => Write("WARN", message);
 
     public static void Error(string message, Exception? ex = null)
-        => Write("ERROR", ex == null ? message : $"{message} :: {ex.GetType().Name}: {ex.Message}");
+        => Write("ERROR", ex == null ? message : $"{message} :: {ex.GetType().Name}: {ex.Message}{Environment.NewLine}{ex.StackTrace}".TrimEnd());
 
     private static void Write(string level, string message)
     {

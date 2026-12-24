@@ -1,19 +1,24 @@
 using NAudio.CoreAudioApi;
 using NAudio.Dsp;
 using NAudio.Wave;
+using WallpaperProfiles.Infrastructure;
 
 namespace WallpaperProfiles.Engine;
 
 // Loopback samples stay in memory and are discarded after spectrum analysis.
 internal sealed class DesktopAudioSpectrum : IDisposable
 {
-    private readonly MMDeviceEnumerator _devices = new();
+    private readonly Func<MMDevice> _findDevice;
+    private MMDeviceEnumerator? _devices;
     private MMDevice? _device;
     private WasapiLoopbackCapture? _capture;
     private readonly SpectrumAnalyzer _analyzer = new();
     private volatile bool _stopped;
     private DateTime _nextDeviceCheck;
     public string? Error { get; private set; }
+
+    internal DesktopAudioSpectrum(Func<MMDevice>? findDevice = null)
+        => _findDevice = findDevice ?? (() => (_devices ??= new()).GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia));
 
     [ThreadStatic] private static DesktopAudioSpectrum? _shared;
     [ThreadStatic] private static int _users;
@@ -35,7 +40,7 @@ internal sealed class DesktopAudioSpectrum : IDisposable
             MMDevice? selected = null;
             try
             {
-                selected = _devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                selected = _findDevice();
                 if (_capture == null || _stopped || selected.ID != _device?.ID)
                 {
                     Stop();
@@ -48,8 +53,11 @@ internal sealed class DesktopAudioSpectrum : IDisposable
                 }
                 Error = null;
             }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException)
+            // Any kind: .NET turns some Windows audio errors into ordinary exceptions, such as E_POINTER into a
+            // NullReferenceException. One that escapes stops the visualizer's timer and the refresh of every widget.
+            catch (Exception ex)
             {
+                if (Error == null) Logger.Error("Listening to the desktop sound failed; trying again every few seconds.", ex);
                 Stop();
                 Error = "Audio unavailable · reconnect your speakers or headphones";
             }
@@ -66,13 +74,21 @@ internal sealed class DesktopAudioSpectrum : IDisposable
         if (_capture != null)
         {
             _capture.DataAvailable -= Samples; _capture.RecordingStopped -= Stopped;
-            _capture.Dispose(); _capture = null;
         }
-        _device?.Dispose(); _device = null;
+        // Let go of both first, so a device that fails to close is not tried again for ever.
+        var capture = _capture; var device = _device;
+        _capture = null; _device = null;
+        Close(capture); Close(device);
         _analyzer.Clear();
     }
 
-    public void Dispose() { Stop(); _devices.Dispose(); }
+    private static void Close(IDisposable? item)
+    {
+        try { item?.Dispose(); }
+        catch (Exception ex) { Logger.Error("Closing the sound device failed.", ex); }
+    }
+
+    public void Dispose() { Stop(); Close(_devices); _devices = null; }
 }
 
 internal sealed class SpectrumAnalyzer
